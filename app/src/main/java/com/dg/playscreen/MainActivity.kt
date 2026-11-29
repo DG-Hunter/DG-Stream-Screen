@@ -4,16 +4,10 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import kotlinx.coroutines.*
 import java.io.InputStream
-import java.io.OutputStream
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Collections
@@ -23,10 +17,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var etIpAddress: EditText
     private lateinit var tvStatus: TextView
-
     private var tcpSocket: Socket? = null
-    private var outputStream: OutputStream? = null
-    private var inputStream: InputStream? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var currentIp: String = ""
 
@@ -102,8 +93,8 @@ class MainActivity : AppCompatActivity() {
             try {
                 tcpSocket?.close()
                 val s = Socket(); s.connect(InetSocketAddress(ip, port), 5000); s.soTimeout = 5000
-                tcpSocket = s; outputStream = s.getOutputStream(); inputStream = s.getInputStream()
-                val out = outputStream!!; val inStr = inputStream!!
+                tcpSocket = s
+                val out = s.getOutputStream(); val inStr = s.getInputStream()
                 
                 out.write(wrapGmScreenPacket("{\"request\":\"998\",\"ClientType\":\"0\",\"MobileType\":\"Android\",\"AppVersion\":\"1.0\"}"))
                 out.flush(); delay(300); drainSocketBuffer(inStr)
@@ -137,11 +128,7 @@ class MainActivity : AppCompatActivity() {
     private fun readGmScreenResponse(inStream: InputStream): String {
         val allBytes = java.io.ByteArrayOutputStream()
         val buf = ByteArray(16384)
-        var expectedPayloadSize = -1
-        var headerEndOffset = -1
-        var idleAttempts = 0
-        var lastReadTime = System.currentTimeMillis()
-
+        var expectedPayloadSize = -1; var headerEndOffset = -1; var idleAttempts = 0; var lastReadTime = System.currentTimeMillis()
         while (idleAttempts < 20) {
             try {
                 if (inStream.available() > 0) {
@@ -160,25 +147,15 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) { break }
         }
-
-        val raw = allBytes.toByteArray()
-        if (raw.isEmpty()) return ""
-
+        val raw = allBytes.toByteArray(); if (raw.isEmpty()) return ""
         val searchStart = if (headerEndOffset > 0) headerEndOffset else 0
-
         for (i in searchStart until raw.size - 1) {
             if (raw[i] == 0x78.toByte() && (raw[i + 1] == 0x9C.toByte() || raw[i + 1] == 0xDA.toByte() || raw[i + 1] == 0x01.toByte() || raw[i + 1] == 0x5E.toByte())) {
                 try {
                     val inflater = java.util.zip.Inflater(); inflater.setInput(raw, i, raw.size - i)
                     val out = java.io.ByteArrayOutputStream(); val tmp = ByteArray(8192)
-                    while (!inflater.finished()) {
-                        val count = inflater.inflate(tmp)
-                        if (count == 0) { if (inflater.needsInput()) break }
-                        out.write(tmp, 0, count)
-                    }
-                    inflater.end()
-                    val unzipped = out.toString("UTF-8")
-                    if (unzipped.isNotEmpty()) return unzipped
+                    while (!inflater.finished()) { val count = inflater.inflate(tmp); if (count == 0) { if (inflater.needsInput()) break }; out.write(tmp, 0, count) }
+                    inflater.end(); val unzipped = out.toString("UTF-8"); if (unzipped.isNotEmpty()) return unzipped
                 } catch (_: Exception) {}
             }
         }
