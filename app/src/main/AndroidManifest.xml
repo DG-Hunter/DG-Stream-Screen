@@ -23,6 +23,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ChannelsActivity" />
+        <activity android:name="com.dg.playscreen.ChannelsActivity" />
     </application>
 </manifest>
