@@ -103,11 +103,12 @@ class MainActivity : AppCompatActivity() {
                 val deviceName = Regex("\"ProductName\"\\s*:\\s*\"([^\"]+)\"").find(handshakeReply)?.groupValues?.get(1) ?: "ALi STB"
                 
                 withContext(Dispatchers.Main) {
-                    updateStatus("Connected to $deviceName • Redirecting...")
-                    val intent = Intent(this@MainActivity, ChannelsActivity::class.java)
-                    intent.putExtra("IP", currentIp)
-                    startActivity(intent)
-                    finish()
+    updateStatus("Connected to $deviceName • Redirecting...")
+    val intent = Intent()
+    intent.setClassName(this@MainActivity, "com.dg.playscreen.ChannelsActivity")
+    intent.putExtra("IP", currentIp)
+    startActivity(intent)
+    finish()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { updateStatus("Connection Error: ${e.message}") }
