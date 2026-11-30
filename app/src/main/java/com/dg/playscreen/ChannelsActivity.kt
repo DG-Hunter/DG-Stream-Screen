@@ -264,7 +264,7 @@ class ChannelsActivity : AppCompatActivity() {
                         val sObj = m.value
                         val sIdx = Regex("\"SatIndex\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim()?.toIntOrNull() ?: 0
                         val sName = Regex("\"SatName\"\\s*:\\s*\"([^\"]+)\"").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
-                        if (sIdx != 0 && sName.isNotEmpty()) discoveredSatellites[sIdx] = sName
+                        if (sName.isNotEmpty()) discoveredSatellites[sIdx] = sName
                     }
                     satReply = readGmScreenResponse(inStr)
                 }
