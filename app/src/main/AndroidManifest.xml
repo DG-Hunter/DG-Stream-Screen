@@ -25,7 +25,9 @@
             </intent-filter>
         </activity>
         
-        <activity android:name="com.dg.playscreen.ChannelsActivity" />
-        
+                <activity
+            android:name=".ChannelsActivity"
+            android:exported="false" />
+
     </application>
 </manifest>
