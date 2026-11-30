@@ -311,7 +311,7 @@ class ChannelsActivity : AppCompatActivity() {
                 if (name.isEmpty()) continue
 
                 val sid = getVal("ServiceID").ifEmpty { getVal("ProgramId") }.ifEmpty { "$idx" }
-                val satIdx = getVal("SatIndex").ifEmpty { getVal("SatId") }.toIntOrNull() ?: 0
+                val satIdx = getVal("SatIndex").ifEmpty { getVal("SatId") }.ifEmpty { getVal("SatelliteIndex") }.toIntOrNull() ?: 0
                 val satName = satMap[satIdx] ?: "Satellite $satIdx"
                 list.add(DvbChannel(idx++, name, satName, sid, satIdx, satName, "", "", "", "DVB-S2", "8PSK", "3/4", false, name.contains("HD", true), "0", "0"))
             }
