@@ -104,8 +104,7 @@ class MainActivity : AppCompatActivity() {
                 
                 withContext(Dispatchers.Main) {
     updateStatus("Connected to $deviceName • Redirecting...")
-    val intent = Intent()
-    intent.setClassName(this@MainActivity, "com.dg.playscreen.ChannelsActivity")
+    val intent = Intent(this@MainActivity, ChannelsActivity::class.java)
     intent.putExtra("IP", currentIp)
     startActivity(intent)
     finish()
