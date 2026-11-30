@@ -28,6 +28,7 @@ data class DvbChannel(
     val rawIdent: String,
     val provider: String,
     val serviceId: String,
+    val satIndex: Int,
     val satName: String,
     val freq: String,
     val pol: String,
@@ -114,8 +115,8 @@ class ChannelsActivity : AppCompatActivity() {
 
     private val allChannels = mutableListOf<DvbChannel>()
     private val filteredChannels = mutableListOf<DvbChannel>()
-    private val discoveredSatellites = mutableListOf<String>()
-    private var selectedSatFilter: String = "ALL"
+    private val discoveredSatellites = mutableMapOf<Int, String>()
+    private var selectedSatIndex: Int = -1
     private var isRadioMode: Boolean = false
     private var currentIp: String = ""
     private lateinit var adapter: ChannelAdapter
@@ -181,12 +182,12 @@ class ChannelsActivity : AppCompatActivity() {
 
         btnSelectSatFilter.setOnClickListener {
             val options = mutableListOf("Toutes les chaînes (All)")
-            options.addAll(discoveredSatellites)
+            options.addAll(discoveredSatellites.values)
             AlertDialog.Builder(this)
                 .setTitle("Sélectionner un Satellite")
                 .setItems(options.toTypedArray()) { _, which ->
-                    selectedSatFilter = if (which == 0) "ALL" else options[which]
-                    btnSelectSatFilter.text = "$selectedSatFilter ▾"
+                    selectedSatIndex = if (which == 0) -1 else discoveredSatellites.keys.toList()[which - 1]
+                    btnSelectSatFilter.text = if (which == 0) "Toutes les chaînes ▾" else "${options[which]} ▾"
                     applyChannelFilters(etSearch.text.toString())
                 }
                 .show()
@@ -230,10 +231,7 @@ class ChannelsActivity : AppCompatActivity() {
         val q = query.lowercase().trim()
         filteredChannels.clear()
         filteredChannels.addAll(allChannels.filter { ch ->
-            val matchesSat = when (selectedSatFilter) {
-                "ALL" -> true
-                else -> ch.satName == selectedSatFilter
-            }
+            val matchesSat = selectedSatIndex == -1 || ch.satIndex == selectedSatIndex
             val matchesText = q.isEmpty() || ch.rawIdent.lowercase().contains(q) || ch.satName.lowercase().contains(q)
             matchesSat && matchesText
         })
@@ -257,17 +255,20 @@ class ChannelsActivity : AppCompatActivity() {
                 val deviceName = Regex("\"ProductName\"\\s*:\\s*\"([^\"]+)\"").find(handshakeReply)?.groupValues?.get(1) ?: "ALi STB"
                 withContext(Dispatchers.Main) { tvTitle.text = deviceName }
                 
-                val satMap = mutableMapOf<String, String>()
+                discoveredSatellites.clear()
                 out.write(wrapGmScreenPacket("{\"request\":\"22\"}")); out.flush(); delay(400)
-                val satReply = readGmScreenResponse(inStr); drainSocketBuffer(inStr)
-                val satRegex = Regex("\\{[^{}]*\"SatName\"[^{}]*\\}")
-                for (m in satRegex.findAll(satReply)) {
-                    val sObj = m.value
-                    val sIdx = Regex("\"SatIndex\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
-                    val sName = Regex("\"SatName\"\\s*:\\s*\"([^\"]+)\"").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
-                    if (sIdx.isNotEmpty() && sName.isNotEmpty()) satMap[sIdx] = sName
+                var satReply = readGmScreenResponse(inStr)
+                while (satReply.isNotEmpty()) {
+                    val satRegex = Regex("\\{[^{}]*\"SatName\"[^{}]*\\}")
+                    for (m in satRegex.findAll(satReply)) {
+                        val sObj = m.value
+                        val sIdx = Regex("\"SatIndex\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim()?.toIntOrNull() ?: 0
+                        val sName = Regex("\"SatName\"\\s*:\\s*\"([^\"]+)\"").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
+                        if (sIdx != 0 && sName.isNotEmpty()) discoveredSatellites[sIdx] = sName
+                    }
+                    satReply = readGmScreenResponse(inStr)
                 }
-                discoveredSatellites.clear(); discoveredSatellites.addAll(satMap.values.distinct().sorted())
+                drainSocketBuffer(inStr)
 
                 val fetchedList = mutableListOf<DvbChannel>()
                 var fromIndex = 0; val step = 500; var hasMore = true
@@ -279,7 +280,7 @@ class ChannelsActivity : AppCompatActivity() {
                     out.write(wrapGmScreenPacket(cmd)); out.flush(); delay(400)
                     val chReply = readGmScreenResponse(inStr)
                     if (chReply.isEmpty()) break
-                    val batch = parseGmScreenChannels(chReply, fetchedList.size, satMap)
+                    val batch = parseGmScreenChannels(chReply, fetchedList.size, discoveredSatellites)
                     if (batch.isEmpty()) hasMore = false else {
                         fetchedList.addAll(batch)
                         withContext(Dispatchers.Main) { updateStatus("Loaded ${fetchedList.size} Channels...") }
@@ -290,29 +291,29 @@ class ChannelsActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     allChannels.clear(); allChannels.addAll(fetchedList)
                     applyChannelFilters("")
-                    updateStatus("Ready: ${fetchedList.size} Channels • ${satMap.size} Satellites")
+                    updateStatus("Ready: ${fetchedList.size} Channels • ${discoveredSatellites.size} Satellites")
                 }
             } catch (e: Exception) { withContext(Dispatchers.Main) { updateStatus("Error: ${e.message}") } }
         }
     }
 
-    private fun parseGmScreenChannels(data: String, startOffset: Int, satMap: Map<String, String> = emptyMap()): List<DvbChannel> {
+    private fun parseGmScreenChannels(data: String, startOffset: Int, satMap: Map<Int, String> = emptyMap()): List<DvbChannel> {
         val list = mutableListOf<DvbChannel>()
         var idx = startOffset + 1
         try {
-            val nameRegex = Regex("\"ServiceName\"\\s*:\\s*\"([^\"]+)\"")
-            val idRegex = Regex("\"ServiceID\"\\s*:\\s*\"?([0-9]+)\"?")
-            val satIdxRegex = Regex("\"SatIndex\"\\s*:\\s*\"?([0-9]+)\"?")
-            val names = nameRegex.findAll(data).map { it.groupValues[1].trim() }.toList()
-            val ids = idRegex.findAll(data).map { it.groupValues[1].trim() }.toList()
-            val satIdxs = satIdxRegex.findAll(data).map { it.groupValues[1].trim() }.toList()
+            val objRegex = Regex("\\{[^{}]*\"(ServiceName|ProgramName|ChannelName|Name)\"[^{}]*\\}")
+            for (m in objRegex.findAll(data)) {
+                val objStr = m.value
+                fun getVal(key: String): String {
+                    return Regex("\"$key\"\\s*:\\s*\"?([^\",}]+)\"?").find(objStr)?.groupValues?.get(1)?.trim() ?: ""
+                }
+                val name = getVal("ServiceName").ifEmpty { getVal("ProgramName") }.ifEmpty { getVal("ChannelName") }.ifEmpty { getVal("Name") }
+                if (name.isEmpty()) continue
 
-            for (i in names.indices) {
-                val name = names[i]; if (name.isEmpty()) continue
-                val sid = if (i < ids.size) ids[i] else "$idx"
-                val satIdx = if (i < satIdxs.size) satIdxs[i] else "0"
+                val sid = getVal("ServiceID").ifEmpty { getVal("ProgramId") }.ifEmpty { "$idx" }
+                val satIdx = getVal("SatIndex").ifEmpty { getVal("SatId") }.toIntOrNull() ?: 0
                 val satName = satMap[satIdx] ?: "Satellite $satIdx"
-                list.add(DvbChannel(idx++, name, satName, sid, satName, "", "", "", "DVB-S2", "8PSK", "3/4", false, name.contains("HD", true), "0", "0"))
+                list.add(DvbChannel(idx++, name, satName, sid, satIdx, satName, "", "", "", "DVB-S2", "8PSK", "3/4", false, name.contains("HD", true), "0", "0"))
             }
         } catch (_: Exception) {}
         return list
