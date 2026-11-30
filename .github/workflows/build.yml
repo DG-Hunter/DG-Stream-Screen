@@ -28,6 +28,7 @@ jobs:
                           <category {p}:name="{p}.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+                  <activity {p}:name=".ChannelsActivity" {p}:exported="false" />
               </application>
           </manifest>"""
           open("app/src/main/AndroidManifest.xml", "w").write(xml)
