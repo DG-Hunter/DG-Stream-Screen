@@ -4,6 +4,8 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -88,6 +90,24 @@ class ChannelsActivity : AppCompatActivity() {
     private lateinit var btnToggleTvRadio: Button
     private lateinit var btnSelectSatFilter: Button
 
+    private lateinit var btnTabChannels: Button
+    private lateinit var btnTabRemote: Button
+    private lateinit var btnTabSatFinder: Button
+    private lateinit var layoutChannelsTab: LinearLayout
+    private lateinit var layoutRemoteTab: ScrollView
+    private lateinit var layoutSatFinderTab: LinearLayout
+
+    private lateinit var tvSatFinderSatName: TextView
+    private lateinit var tvSatFinderFreq: TextView
+    private lateinit var tvSatFinderDb: TextView
+    private lateinit var pbSatSignal: ProgressBar
+    private lateinit var pbSatQuality: ProgressBar
+    private lateinit var tvSatStrengthVal: TextView
+    private lateinit var tvSatQualityVal: TextView
+
+    private var isBeepActive = false
+    private var toneGenerator: ToneGenerator? = null
+
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var tcpSocket: Socket? = null
     private var outputStream: OutputStream? = null
@@ -100,6 +120,7 @@ class ChannelsActivity : AppCompatActivity() {
     private var isRadioMode: Boolean = false
     private var currentIp: String = ""
     private lateinit var adapter: ChannelAdapter
+    private var monitorJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -117,9 +138,40 @@ class ChannelsActivity : AppCompatActivity() {
         btnToggleTvRadio = findViewById(R.id.btnToggleTvRadio)
         btnSelectSatFilter = findViewById(R.id.btnSelectSatFilter)
 
+        btnTabChannels = findViewById(R.id.btnTabChannels)
+        btnTabRemote = findViewById(R.id.btnTabRemote)
+        btnTabSatFinder = findViewById(R.id.btnTabSatFinder)
+        layoutChannelsTab = findViewById(R.id.layoutChannelsTab)
+        layoutRemoteTab = findViewById(R.id.layoutRemoteTab)
+        layoutSatFinderTab = findViewById(R.id.layoutSatFinderTab)
+
+        tvSatFinderSatName = findViewById(R.id.tvSatFinderSatName)
+        tvSatFinderFreq = findViewById(R.id.tvSatFinderFreq)
+        tvSatFinderDb = findViewById(R.id.tvSatFinderDb)
+        pbSatSignal = findViewById(R.id.pbSatSignal)
+        pbSatQuality = findViewById(R.id.pbSatQuality)
+        tvSatStrengthVal = findViewById(R.id.tvSatStrengthVal)
+        tvSatQualityVal = findViewById(R.id.tvSatQualityVal)
+
+        try { toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (_: Throwable) {}
+
         adapter = ChannelAdapter(filteredChannels, onPlayClick = { ch -> showPlayerDialog(ch) }, onOptionsClick = { ch -> showPlayerDialog(ch) })
         rvChannels.layoutManager = LinearLayoutManager(this)
         rvChannels.adapter = adapter
+
+        fun selectTab(tab: Int) {
+            layoutChannelsTab.visibility = if (tab == 0) View.VISIBLE else View.GONE
+            layoutRemoteTab.visibility = if (tab == 1) View.VISIBLE else View.GONE
+            layoutSatFinderTab.visibility = if (tab == 2) View.VISIBLE else View.GONE
+            btnTabChannels.setBackgroundColor(if (tab == 0) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
+            btnTabRemote.setBackgroundColor(if (tab == 1) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
+            btnTabSatFinder.setBackgroundColor(if (tab == 2) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
+            if (tab == 2) startSatfinderPolling()
+        }
+
+        btnTabChannels.setOnClickListener { selectTab(0) }
+        btnTabRemote.setOnClickListener { selectTab(1) }
+        btnTabSatFinder.setOnClickListener { selectTab(2) }
 
         btnToggleTvRadio.setOnClickListener {
             isRadioMode = !isRadioMode
@@ -147,7 +199,32 @@ class ChannelsActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
+        findViewById<Button>(R.id.btnToggleBeep).setOnClickListener {
+            isBeepActive = !isBeepActive
+            val btn = it as Button
+            btn.text = if (isBeepActive) "Disable Audio Beep" else "Enable Audio Beep"
+            btn.setBackgroundColor(if (isBeepActive) 0xFFDC2626.toInt() else 0xFF0284C7.toInt())
+        }
+
+        bindRemoteKey(R.id.btnPower, 1); bindRemoteKey(R.id.btnMute, 2); bindRemoteKey(R.id.btnTvRadio, 31)
+        bindRemoteKey(R.id.btnRecall, 32); bindRemoteKey(R.id.btnSat, 37); bindRemoteKey(R.id.btnFav, 30)
+        bindRemoteKey(R.id.btnEpg, 29); bindRemoteKey(R.id.btnFind, 40); bindRemoteKey(R.id.btnNum0, 16)
+        bindRemoteKey(R.id.btnNum1, 7); bindRemoteKey(R.id.btnNum2, 8); bindRemoteKey(R.id.btnNum3, 9)
+        bindRemoteKey(R.id.btnNum4, 10); bindRemoteKey(R.id.btnNum5, 11); bindRemoteKey(R.id.btnNum6, 12)
+        bindRemoteKey(R.id.btnNum7, 13); bindRemoteKey(R.id.btnNum8, 14); bindRemoteKey(R.id.btnNum9, 15)
+        bindRemoteKey(R.id.btnAudio, 38); bindRemoteKey(R.id.btnSub, 39); bindRemoteKey(R.id.btnMenu, 26)
+        bindRemoteKey(R.id.btnExit, 27); bindRemoteKey(R.id.btnInfo, 28); bindRemoteKey(R.id.btnPage, 25)
+        bindRemoteKey(R.id.btnUp, 21); bindRemoteKey(R.id.btnDown, 22); bindRemoteKey(R.id.btnLeft, 23)
+        bindRemoteKey(R.id.btnRight, 24); bindRemoteKey(R.id.btnOk, 25); bindRemoteKey(R.id.btnVolUp, 17)
+        bindRemoteKey(R.id.btnVolDown, 18); bindRemoteKey(R.id.btnChUp, 19); bindRemoteKey(R.id.btnChDown, 20)
+
         connectAndFetchChannels(port)
+    }
+
+    private fun bindRemoteKey(buttonId: Int, keyCode: Int) {
+        findViewById<Button>(buttonId)?.setOnClickListener {
+            scope.launch { sendRawXml("{\"request\":\"1040\",\"array\":[{\"KeyValue\":\"$keyCode\"}]}") }
+        }
     }
 
     private fun applyChannelFilters(query: String) {
@@ -289,6 +366,44 @@ class ChannelsActivity : AppCompatActivity() {
         return if (searchStart < raw.size) String(raw, searchStart, raw.size - searchStart, Charsets.UTF_8) else String(raw, Charsets.UTF_8)
     }
 
+    private fun startSatfinderPolling() {
+        monitorJob?.cancel()
+        monitorJob = scope.launch {
+            while (isActive) {
+                try {
+                    sendRawXml("{\"request\":\"403\"}")
+                    delay(300)
+                    var strength = 0; var quality = 0
+                    val inStr = inputStream
+                    if (inStr != null && inStr.available() > 0) {
+                        val reply = readGmScreenResponse(inStr)
+                        strength = Regex("\"Strength\"\\s*:\\s*\"?(\\d+)\"?", RegexOption.IGNORE_CASE).find(reply)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        quality = Regex("\"Quality\"\\s*:\\s*\"?(\\d+)\"?", RegexOption.IGNORE_CASE).find(reply)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    }
+                    val dbStr = String.format(Locale.US, "%.1f dB", quality * 0.175)
+                    if (isBeepActive && quality > 30) { try { toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 80) } catch (_: Throwable) {} }
+                    withContext(Dispatchers.Main) {
+                        pbSatSignal.progress = strength
+                        pbSatQuality.progress = quality
+                        tvSatStrengthVal.text = "$strength%"
+                        tvSatQualityVal.text = "$quality%"
+                        tvSatFinderDb.text = dbStr
+                        val dbColor = when { quality >= 65 -> 0xFF22C55E.toInt(); quality >= 40 -> 0xFFEAB308.toInt(); else -> 0xFFEF4444.toInt() }
+                        tvSatFinderDb.setTextColor(dbColor)
+                    }
+                } catch (_: Throwable) {}
+                delay(1000)
+            }
+        }
+    }
+
+    private fun sendRawXml(cmd: String) {
+        try {
+            val out = outputStream ?: return
+            out.write(wrapGmScreenPacket(cmd)); out.flush()
+        } catch (_: Throwable) {}
+    }
+
     private fun showPlayerDialog(ch: DvbChannel) {
         Toast.makeText(this, "Selected: ${ch.rawIdent}", Toast.LENGTH_SHORT).show()
     }
@@ -297,7 +412,9 @@ class ChannelsActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        monitorJob?.cancel()
         scope.cancel()
         try { tcpSocket?.close() } catch (_: Throwable) {}
+        try { toneGenerator?.release() } catch (_: Throwable) {}
     }
 }
