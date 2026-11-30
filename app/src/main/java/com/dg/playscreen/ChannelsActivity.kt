@@ -17,7 +17,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.*
-import org.json.JSONObject
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -346,7 +345,7 @@ class ChannelsActivity : AppCompatActivity() {
                     }
                     if (expectedPayloadSize > 0 && headerEndOffset > 0 && currentData.size >= headerEndOffset + expectedPayloadSize) break
                 } else {
-                    if (System.currentTimeMillis() - lastReadTime > 1500) break
+                    if (System.currentTimeMillis() - lastReadTime > 3000) break
                     Thread.sleep(50); idleAttempts++
                 }
             } catch (_: Exception) { break }
