@@ -229,17 +229,46 @@ class ChannelsActivity : AppCompatActivity() {
             btn.setBackgroundColor(if (isBeepActive) 0xFFDC2626.toInt() else 0xFF0284C7.toInt())
         }
 
-        bindRemoteKey(R.id.btnPower, 1); bindRemoteKey(R.id.btnMute, 2); bindRemoteKey(R.id.btnTvRadio, 31)
-        bindRemoteKey(R.id.btnRecall, 32); bindRemoteKey(R.id.btnSat, 37); bindRemoteKey(R.id.btnFav, 30)
-        bindRemoteKey(R.id.btnEpg, 29); bindRemoteKey(R.id.btnFind, 40); bindRemoteKey(R.id.btnNum0, 16)
-        bindRemoteKey(R.id.btnNum1, 7); bindRemoteKey(R.id.btnNum2, 8); bindRemoteKey(R.id.btnNum3, 9)
-        bindRemoteKey(R.id.btnNum4, 10); bindRemoteKey(R.id.btnNum5, 11); bindRemoteKey(R.id.btnNum6, 12)
-        bindRemoteKey(R.id.btnNum7, 13); bindRemoteKey(R.id.btnNum8, 14); bindRemoteKey(R.id.btnNum9, 15)
-        bindRemoteKey(R.id.btnAudio, 38); bindRemoteKey(R.id.btnSub, 39); bindRemoteKey(R.id.btnMenu, 26)
-        bindRemoteKey(R.id.btnExit, 27); bindRemoteKey(R.id.btnInfo, 28); bindRemoteKey(R.id.btnPage, 25)
-        bindRemoteKey(R.id.btnUp, 21); bindRemoteKey(R.id.btnDown, 22); bindRemoteKey(R.id.btnLeft, 23)
-        bindRemoteKey(R.id.btnRight, 24); bindRemoteKey(R.id.btnOk, 25); bindRemoteKey(R.id.btnVolUp, 17)
-        bindRemoteKey(R.id.btnVolDown, 18); bindRemoteKey(R.id.btnChUp, 19); bindRemoteKey(R.id.btnChDown, 20)
+                // Standard ALi / G-MScreen Remote Key Map (Verified)
+        bindRemoteKey(R.id.btnPower, 35)
+        bindRemoteKey(R.id.btnMute, 23)
+        bindRemoteKey(R.id.btnTvRadio, 22)
+        bindRemoteKey(R.id.btnRecall, 33)
+
+        bindRemoteKey(R.id.btnSat, 30)
+        bindRemoteKey(R.id.btnFav, 34)
+        bindRemoteKey(R.id.btnEpg, 32)
+        bindRemoteKey(R.id.btnFind, 39)
+
+        bindRemoteKey(R.id.btnNum0, 12)
+        bindRemoteKey(R.id.btnNum1, 13)
+        bindRemoteKey(R.id.btnNum2, 14)
+        bindRemoteKey(R.id.btnNum3, 15)
+        bindRemoteKey(R.id.btnNum4, 16)
+        bindRemoteKey(R.id.btnNum5, 17)
+        bindRemoteKey(R.id.btnNum6, 18)
+        bindRemoteKey(R.id.btnNum7, 19)
+        bindRemoteKey(R.id.btnNum8, 20)
+        bindRemoteKey(R.id.btnNum9, 21)
+
+        bindRemoteKey(R.id.btnAudio, 36)
+        bindRemoteKey(R.id.btnSub, 31)
+
+        bindRemoteKey(R.id.btnMenu, 6)
+        bindRemoteKey(R.id.btnExit, 7)
+        bindRemoteKey(R.id.btnInfo, 24)
+        bindRemoteKey(R.id.btnPage, 37)
+
+        bindRemoteKey(R.id.btnUp, 25)
+        bindRemoteKey(R.id.btnDown, 26)
+        bindRemoteKey(R.id.btnLeft, 27)
+        bindRemoteKey(R.id.btnRight, 28)
+        bindRemoteKey(R.id.btnOk, 5)
+
+        bindRemoteKey(R.id.btnVolUp, 3)
+        bindRemoteKey(R.id.btnVolDown, 4)
+        bindRemoteKey(R.id.btnChUp, 1)
+        bindRemoteKey(R.id.btnChDown, 2)
 
         connectAndFetchChannels(port)
     }
@@ -535,17 +564,25 @@ class ChannelsActivity : AppCompatActivity() {
 
         private var channelSyncJob: Job? = null
 
-        private fun switchChannelOnStb(ch: DvbChannel) {
+            private fun switchChannelOnStb(ch: DvbChannel) {
         updateStatus("Switching STB to: ${ch.rawIdent}...")
         scope.launch {
             try {
                 val tvStateVal = if (isRadioMode) 1 else 0
                 val progIndex = ch.index - 1
+                // 1. Direct G-MScreen JSON command (ALi & GX compatible)
                 val cmd1 = "{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"
                 sendRawXml(cmd1)
-                delay(200)
-                val cmd2 = "{\"request\":\"101\",\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}"
-                sendRawXml(cmd2)
+                delay(150)
+
+                // 2. Fallback: Dial channel number directly via verified ALi digit keys (0=12 .. 9=21) + OK(5)
+                val digits = ch.index.toString()
+                for (d in digits) {
+                    val keyVal = 12 + (d - '0')
+                    sendRawXml("{\"request\":\"1040\",\"array\":[{\"KeyValue\":\"$keyVal\"}]}")
+                    delay(120)
+                }
+                sendRawXml("{\"request\":\"1040\",\"array\":[{\"KeyValue\":\"5\"}]}")
 
                 withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
@@ -558,7 +595,7 @@ class ChannelsActivity : AppCompatActivity() {
                 }
             }
         }
-        }
+    }
 
     private fun startChannelSyncPolling() {
         channelSyncJob?.cancel()
