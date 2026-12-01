@@ -361,7 +361,7 @@ class ChannelsActivity : AppCompatActivity() {
                     val batch = parseGmScreenChannels(chReply, fetchedList.size, satMap)
                     if (batch.isEmpty()) hasMore = false else {
                         fetchedList.addAll(batch)
-                        withContext(Dispatchers.Main) { updateStatus("Loaded ${fetchedList.size} Channels...") 
+                        withContext(Dispatchers.Main) { updateStatus("Loaded ${fetchedList.size} Channels...") }
                         if (batch.size < step) hasMore = false else fromIndex += step
                     }
                 }
@@ -672,6 +672,10 @@ class ChannelsActivity : AppCompatActivity() {
             .setPositiveButton("OK", null)
             .show()
     }
+        private fun updateStatus(msg: String) {
+        runOnUiThread { tvStatus.text = msg }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         channelSyncJob?.cancel()
