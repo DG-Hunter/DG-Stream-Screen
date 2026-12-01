@@ -258,7 +258,7 @@ class ChannelsActivity : AppCompatActivity() {
                 val deviceName = Regex("\"ProductName\"\\s*:\\s*\"([^\"]+)\"").find(handshakeReply)?.groupValues?.get(1) ?: "ALi STB"
                 withContext(Dispatchers.Main) { tvTitle.text = deviceName }
 
-                                val satMap = linkedMapOf<String, String>()
+                val satMap = linkedMapOf<String, String>()
                 out.write(wrapGmScreenPacket("{\"request\":\"22\",\"FromIndex\":0,\"ToIndex\":250}"))
                 out.flush()
                 delay(800)
