@@ -535,19 +535,22 @@ class ChannelsActivity : AppCompatActivity() {
 
         private var channelSyncJob: Job? = null
 
-    private fun switchChannelOnStb(ch: DvbChannel) {
+        private fun switchChannelOnStb(ch: DvbChannel) {
         updateStatus("Switching STB to: ${ch.rawIdent}...")
         scope.launch {
             try {
                 val tvStateVal = if (isRadioMode) 1 else 0
-                val cmd = "{\"request\":\"101\",\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\"}"
-                sendRawXml(cmd)
-                delay(250)
+                val progIndex = ch.index - 1
+                val cmd1 = "{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"
+                sendRawXml(cmd1)
+                delay(200)
+                val cmd2 = "{\"request\":\"101\",\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}"
+                sendRawXml(cmd2)
+
                 withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
                     adapter.notifyDataSetChanged()
                     updateStatus("Playing on TV: ${ch.rawIdent} (${ch.satName})")
-                    Toast.makeText(this@ChannelsActivity, "Switched to: ${ch.rawIdent}", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -555,7 +558,7 @@ class ChannelsActivity : AppCompatActivity() {
                 }
             }
         }
-    }
+
 
     private fun startChannelSyncPolling() {
         channelSyncJob?.cancel()
@@ -573,7 +576,7 @@ class ChannelsActivity : AppCompatActivity() {
                                     syncActiveChannelInUi(newProgId)
                                 }
                             } else {
-                                out.write(wrapGmScreenPacket("{\"request\":\"100\"}"))
+                                out.write(wrapGmScreenPacket("{\"request\":\"1000\"}"))
                                 out.flush()
                                 delay(350)
                                 if (inStr.available() > 0) {
