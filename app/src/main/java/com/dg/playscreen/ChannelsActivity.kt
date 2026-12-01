@@ -241,6 +241,7 @@ class ChannelsActivity : AppCompatActivity() {
         adapter.notifyDataSetChanged()
     }
 
+
         private fun connectAndFetchChannels(port: Int) {
         updateStatus("Connecting to $currentIp:$port...")
         scope.launch {
@@ -259,11 +260,31 @@ class ChannelsActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) { tvTitle.text = deviceName }
 
                 val satMap = linkedMapOf<String, String>()
+                val uniqueSatList = mutableListOf<String>()
                 out.write(wrapGmScreenPacket("{\"request\":\"22\",\"FromIndex\":0,\"ToIndex\":250}"))
                 out.flush()
                 delay(800)
                 val satReply = readGmScreenResponse(inStr)
                 drainSocketBuffer(inStr)
+
+                fun formatSatDisplayName(rawName: String, angleRaw: String, cleanIdx: String): String {
+                    val angleVal = angleRaw.toIntOrNull()
+                    val angleStr = if (angleVal != null && angleVal != 0) {
+                        val deg = Math.abs(angleVal) / 10.0
+                        val dir = if (angleVal > 0) "E" else "W"
+                        " (${deg}$dir)"
+                    } else if (angleRaw.isNotEmpty() && angleRaw != "0") {
+                        " ($angleRaw)"
+                    } else {
+                        ""
+                    }
+                    var display = "$rawName$angleStr"
+                    // إذا بقي الاسم متطابقاً 100% حتى مع الدرجة، نضيف رقم القمر للتمييز
+                    if (uniqueSatList.contains(display)) {
+                        display = "$display #$cleanIdx"
+                    }
+                    return display
+                }
 
                 try {
                     val startArr = satReply.indexOf('[')
@@ -275,29 +296,34 @@ class ChannelsActivity : AppCompatActivity() {
                             val rawIdx = obj.optString("SatIndex", i.toString()).trim()
                             val cleanIdx = (rawIdx.toIntOrNull() ?: i).toString()
                             val sName = obj.optString("SatName", "").trim()
-                            if (sName.isNotEmpty()) {
-                                satMap[cleanIdx] = sName
-                                satMap[rawIdx] = sName
+                            val sAngle = obj.optString("SatAngle", obj.optString("Angle", "")).trim()
+                            if (sName.isNotEmpty() && !satMap.containsKey(cleanIdx)) {
+                                val fullDisplayName = formatSatDisplayName(sName, sAngle, cleanIdx)
+                                satMap[cleanIdx] = fullDisplayName
+                                satMap[rawIdx] = fullDisplayName
+                                uniqueSatList.add(fullDisplayName)
                             }
                         }
                     }
                 } catch (_: Exception) {}
 
-                // خطة احتياطية لالتقاط أي قمر إضافي إذا لم يكتمل قوس JSON النهائي
                 val satRegex = Regex("\\{[^{}]*\"SatName\"[^{}]*\\}")
                 for (m in satRegex.findAll(satReply)) {
                     val sObj = m.value
                     val rawIdx = Regex("\"SatIndex\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
                     val cleanIdx = (rawIdx.toIntOrNull() ?: continue).toString()
                     val sName = Regex("\"SatName\"\\s*:\\s*\"([^\"]+)\"").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
+                    val sAngle = Regex("\"(?:SatAngle|Angle)\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
                     if (sName.isNotEmpty() && !satMap.containsKey(cleanIdx)) {
-                        satMap[cleanIdx] = sName
-                        satMap[rawIdx] = sName
+                        val fullDisplayName = formatSatDisplayName(sName, sAngle, cleanIdx)
+                        satMap[cleanIdx] = fullDisplayName
+                        satMap[rawIdx] = fullDisplayName
+                        uniqueSatList.add(fullDisplayName)
                     }
                 }
 
                 discoveredSatellites.clear()
-                discoveredSatellites.addAll(satMap.values.distinct())
+                discoveredSatellites.addAll(uniqueSatList)
 
                 val fetchedList = mutableListOf<DvbChannel>()
                 var fromIndex = 0; val step = 500; var hasMore = true
