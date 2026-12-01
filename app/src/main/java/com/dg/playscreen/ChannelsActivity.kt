@@ -597,7 +597,7 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-    private fun startChannelSyncPolling() {
+        private fun startChannelSyncPolling() {
         channelSyncJob?.cancel()
         channelSyncJob = scope.launch {
             while (isActive) {
@@ -606,45 +606,61 @@ class ChannelsActivity : AppCompatActivity() {
                         val inStr = inputStream
                         val out = outputStream
                         if (inStr != null && out != null) {
+                            // 1. Check if STB pushed an automatic channel change notification
                             if (inStr.available() > 0) {
                                 val msg = readGmScreenResponse(inStr)
-                                val newProgId = Regex("\"ProgramId\"\\s*:\\s*\"([^\"]+)\"").find(msg)?.groupValues?.get(1)
-                                if (!newProgId.isNullOrEmpty() && newProgId != adapter.activeProgramId) {
-                                    syncActiveChannelInUi(newProgId)
-                                }
+                                parseAndSyncReply(msg)
                             } else {
-                                out.write(wrapGmScreenPacket("{\"request\":\"1000\"}"))
+                                // 2. Query current playing channel (Request 3 & 1 in ALi/GX G-MScreen)
+                                out.write(wrapGmScreenPacket("{\"request\":\"3\"}"))
                                 out.flush()
-                                delay(350)
+                                delay(300)
                                 if (inStr.available() > 0) {
                                     val reply = readGmScreenResponse(inStr)
-                                    val currentProgId = Regex("\"ProgramId\"\\s*:\\s*\"([^\"]+)\"").find(reply)?.groupValues?.get(1)
-                                    if (!currentProgId.isNullOrEmpty() && currentProgId != adapter.activeProgramId) {
-                                        syncActiveChannelInUi(currentProgId)
+                                    parseAndSyncReply(reply)
+                                } else {
+                                    out.write(wrapGmScreenPacket("{\"request\":\"1\"}"))
+                                    out.flush()
+                                    delay(300)
+                                    if (inStr.available() > 0) {
+                                        val reply2 = readGmScreenResponse(inStr)
+                                        parseAndSyncReply(reply2)
                                     }
                                 }
                             }
                         }
                     }
                 } catch (_: Throwable) {}
-                delay(2000)
+                delay(1500)
             }
         }
     }
 
-    private suspend fun syncActiveChannelInUi(progId: String) {
-        val matched = allChannels.find { it.serviceId == progId } ?: return
-        withContext(Dispatchers.Main) {
-            adapter.activeProgramId = progId
-            adapter.notifyDataSetChanged()
-            updateStatus("STB Active: ${matched.rawIdent} (${matched.satName})")
-            val posInFiltered = filteredChannels.indexOfFirst { it.serviceId == progId }
-            if (posInFiltered != -1) {
-                rvChannels.smoothScrollToPosition(posInFiltered)
+    private suspend fun parseAndSyncReply(reply: String) {
+        if (reply.isEmpty()) return
+        val progId = Regex("\"(?:ProgramId|ServiceID)\"\\s*:\\s*\"?([^\",}]+)\"?").find(reply)?.groupValues?.get(1)?.trim()
+        val progIdx = Regex("\"ProgramIndex\"\\s*:\\s*\"?(\\d+)\"?").find(reply)?.groupValues?.get(1)?.toIntOrNull()
+        val srvName = Regex("\"ServiceName\"\\s*:\\s*\"([^\"]+)\"").find(reply)?.groupValues?.get(1)?.trim()
+
+        val matched = when {
+            !progId.isNullOrEmpty() -> allChannels.find { it.serviceId == progId }
+            progIdx != null -> allChannels.getOrNull(progIdx) ?: allChannels.find { it.index == progIdx + 1 }
+            !srvName.isNullOrEmpty() -> allChannels.find { it.rawIdent.equals(srvName, ignoreCase = true) }
+            else -> null
+        } ?: return
+
+        if (matched.serviceId != adapter.activeProgramId) {
+            withContext(Dispatchers.Main) {
+                adapter.activeProgramId = matched.serviceId
+                adapter.notifyDataSetChanged()
+                updateStatus("STB Active: ${matched.rawIdent} (${matched.satName})")
+                val posInFiltered = filteredChannels.indexOfFirst { it.serviceId == matched.serviceId }
+                if (posInFiltered != -1) {
+                    rvChannels.smoothScrollToPosition(posInFiltered)
+                }
             }
         }
     }
-
 
     private fun streamChannelToPhone(ch: DvbChannel) {
         updateStatus("Starting stream: ${ch.rawIdent}...")
