@@ -640,7 +640,7 @@ class ChannelsActivity : AppCompatActivity() {
         if (reply.isEmpty()) return
 
         // Extract any possible ID, Index, or Name used by ALi / GX firmware
-        val progId = Regex("\"(?:ProgramId|ProgId|ServiceID|ProgramID)\"\\s*:\\s*\"?([^\",}]+)\"?", RegexOption.IGNORE_CASE)
+        val progId = Regex("\"(?:ProgramId|ProgId|ServiceID|ProgramID|Data)\"\\s*:\\s*\"?([^\",}]+)\"?", RegexOption.IGNORE_CASE)
             .find(reply)?.groupValues?.get(1)?.trim()
 
         val progIdx = Regex("\"(?:ProgramIndex|ChannelIndex|Index|CurrentIndex|ServiceIndex)\"\\s*:\\s*\"?(\\d+)\"?", RegexOption.IGNORE_CASE)
