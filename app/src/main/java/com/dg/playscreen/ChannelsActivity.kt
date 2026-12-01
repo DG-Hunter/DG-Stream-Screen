@@ -258,9 +258,13 @@ class ChannelsActivity : AppCompatActivity() {
                 val deviceName = Regex("\"ProductName\"\\s*:\\s*\"([^\"]+)\"").find(handshakeReply)?.groupValues?.get(1) ?: "ALi STB"
                 withContext(Dispatchers.Main) { tvTitle.text = deviceName }
 
-                val satMap = linkedMapOf<String, String>()
-                out.write(wrapGmScreenPacket("{\"request\":\"22\"}")); out.flush(); delay(400)
-                val satReply = readGmScreenResponse(inStr); drainSocketBuffer(inStr)
+                                val satMap = linkedMapOf<String, String>()
+                out.write(wrapGmScreenPacket("{\"request\":\"22\",\"FromIndex\":0,\"ToIndex\":250}"))
+                out.flush()
+                delay(800)
+                val satReply = readGmScreenResponse(inStr)
+                drainSocketBuffer(inStr)
+
                 try {
                     val startArr = satReply.indexOf('[')
                     val endArr = satReply.lastIndexOf(']')
@@ -278,6 +282,19 @@ class ChannelsActivity : AppCompatActivity() {
                         }
                     }
                 } catch (_: Exception) {}
+
+                // خطة احتياطية لالتقاط أي قمر إضافي إذا لم يكتمل قوس JSON النهائي
+                val satRegex = Regex("\\{[^{}]*\"SatName\"[^{}]*\\}")
+                for (m in satRegex.findAll(satReply)) {
+                    val sObj = m.value
+                    val rawIdx = Regex("\"SatIndex\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
+                    val cleanIdx = (rawIdx.toIntOrNull() ?: continue).toString()
+                    val sName = Regex("\"SatName\"\\s*:\\s*\"([^\"]+)\"").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
+                    if (sName.isNotEmpty() && !satMap.containsKey(cleanIdx)) {
+                        satMap[cleanIdx] = sName
+                        satMap[rawIdx] = sName
+                    }
+                }
 
                 discoveredSatellites.clear()
                 discoveredSatellites.addAll(satMap.values.distinct())
