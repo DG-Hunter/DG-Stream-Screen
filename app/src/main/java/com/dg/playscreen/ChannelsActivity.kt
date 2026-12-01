@@ -241,7 +241,7 @@ class ChannelsActivity : AppCompatActivity() {
         adapter.notifyDataSetChanged()
     }
 
-    private fun connectAndFetchChannels(port: Int) {
+        private fun connectAndFetchChannels(port: Int) {
         updateStatus("Connecting to $currentIp:$port...")
         scope.launch {
             try {
@@ -257,18 +257,30 @@ class ChannelsActivity : AppCompatActivity() {
                 val handshakeReply = readGmScreenResponse(inStr); drainSocketBuffer(inStr)
                 val deviceName = Regex("\"ProductName\"\\s*:\\s*\"([^\"]+)\"").find(handshakeReply)?.groupValues?.get(1) ?: "ALi STB"
                 withContext(Dispatchers.Main) { tvTitle.text = deviceName }
-                
-                val satMap = mutableMapOf<String, String>()
+
+                val satMap = linkedMapOf<String, String>()
                 out.write(wrapGmScreenPacket("{\"request\":\"22\"}")); out.flush(); delay(400)
                 val satReply = readGmScreenResponse(inStr); drainSocketBuffer(inStr)
-                val satRegex = Regex("\\{[^{}]*\"SatName\"[^{}]*\\}")
-                for (m in satRegex.findAll(satReply)) {
-                    val sObj = m.value
-                    val sIdx = Regex("\"SatIndex\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
-                    val sName = Regex("\"SatName\"\\s*:\\s*\"([^\"]+)\"").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
-                    if (sIdx.isNotEmpty() && sName.isNotEmpty()) satMap[sIdx] = sName
-                }
-                discoveredSatellites.clear(); discoveredSatellites.addAll(satMap.values.distinct().sorted())
+                try {
+                    val startArr = satReply.indexOf('[')
+                    val endArr = satReply.lastIndexOf(']')
+                    if (startArr != -1 && endArr > startArr) {
+                        val jsonArr = org.json.JSONArray(satReply.substring(startArr, endArr + 1))
+                        for (i in 0 until jsonArr.length()) {
+                            val obj = jsonArr.getJSONObject(i)
+                            val rawIdx = obj.optString("SatIndex", i.toString()).trim()
+                            val cleanIdx = (rawIdx.toIntOrNull() ?: i).toString()
+                            val sName = obj.optString("SatName", "").trim()
+                            if (sName.isNotEmpty()) {
+                                satMap[cleanIdx] = sName
+                                satMap[rawIdx] = sName
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                discoveredSatellites.clear()
+                discoveredSatellites.addAll(satMap.values.distinct())
 
                 val fetchedList = mutableListOf<DvbChannel>()
                 var fromIndex = 0; val step = 500; var hasMore = true
@@ -291,7 +303,7 @@ class ChannelsActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     allChannels.clear(); allChannels.addAll(fetchedList)
                     applyChannelFilters("")
-                    updateStatus("Ready: ${fetchedList.size} Channels • ${satMap.size} Satellites")
+                    updateStatus("Ready: ${fetchedList.size} Channels • ${discoveredSatellites.size} Satellites")
                 }
             } catch (e: Exception) { withContext(Dispatchers.Main) { updateStatus("Error: ${e.message}") } }
         }
@@ -301,19 +313,48 @@ class ChannelsActivity : AppCompatActivity() {
         val list = mutableListOf<DvbChannel>()
         var idx = startOffset + 1
         try {
-            val nameRegex = Regex("\"ServiceName\"\\s*:\\s*\"([^\"]+)\"")
-            val idRegex = Regex("\"ServiceID\"\\s*:\\s*\"?([0-9]+)\"?")
-            val satIdxRegex = Regex("\"SatIndex\"\\s*:\\s*\"?([0-9]+)\"?")
-            val names = nameRegex.findAll(data).map { it.groupValues[1].trim() }.toList()
-            val ids = idRegex.findAll(data).map { it.groupValues[1].trim() }.toList()
-            val satIdxs = satIdxRegex.findAll(data).map { it.groupValues[1].trim() }.toList()
+            val startArr = data.indexOf('[')
+            val endArr = data.lastIndexOf(']')
+            if (startArr != -1 && endArr > startArr) {
+                val jsonArr = org.json.JSONArray(data.substring(startArr, endArr + 1))
+                for (i in 0 until jsonArr.length()) {
+                    val obj = jsonArr.getJSONObject(i)
+                    val name = obj.optString("ServiceName", "").trim()
+                    if (name.isEmpty()) continue
 
-            for (i in names.indices) {
-                val name = names[i]; if (name.isEmpty()) continue
-                val sid = if (i < ids.size) ids[i] else "$idx"
-                val satIdx = if (i < satIdxs.size) satIdxs[i] else "0"
-                val satName = satMap[satIdx] ?: "Satellite $satIdx"
-                list.add(DvbChannel(idx++, name, satName, sid, satName, "", "", "", "DVB-S2", "8PSK", "3/4", false, name.contains("HD", true), "0", "0"))
+                    val progId = obj.optString("ProgramId", obj.optString("ServiceID", "$idx")).trim()
+                    val isScrambled = obj.optString("Scramble", "0") == "1" || obj.optInt("Scramble", 0) == 1
+
+                    var satIdxStr = obj.optString("SatIndex", "").trim()
+                    if (satIdxStr.isEmpty() && progId.length >= 4) {
+                        satIdxStr = progId.substring(0, 4)
+                    }
+                    val satIdxClean = (satIdxStr.toIntOrNull() ?: 0).toString()
+
+                    val satName = satMap[satIdxClean]
+                        ?: satMap[satIdxStr]
+                        ?: "Satellite $satIdxClean"
+
+                    list.add(
+                        DvbChannel(
+                            idx++,
+                            name,
+                            satName,
+                            progId,
+                            satName,
+                            "",
+                            "",
+                            "",
+                            "DVB-S2",
+                            "8PSK",
+                            "3/4",
+                            isScrambled,
+                            name.contains("HD", true),
+                            "0",
+                            "0"
+                        )
+                    )
+                }
             }
         } catch (_: Exception) {}
         return list
