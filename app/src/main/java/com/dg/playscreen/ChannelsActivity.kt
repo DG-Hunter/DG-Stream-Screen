@@ -558,7 +558,7 @@ class ChannelsActivity : AppCompatActivity() {
                 }
             }
         }
-
+        }
 
     private fun startChannelSyncPolling() {
         channelSyncJob?.cancel()
