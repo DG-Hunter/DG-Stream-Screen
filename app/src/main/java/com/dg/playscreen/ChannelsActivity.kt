@@ -46,9 +46,13 @@ data class DvbChannel(
 
 class ChannelAdapter(
     private val items: MutableList<DvbChannel>,
-    private val onPlayClick: (DvbChannel) -> Unit,
+    private val onDoubleClickPlay: (DvbChannel) -> Unit,
     private val onOptionsClick: (DvbChannel) -> Unit
 ) : RecyclerView.Adapter<ChannelAdapter.ViewHolder>() {
+
+    var activeProgramId: String = ""
+    private var lastClickTime: Long = 0
+    private var lastClickedPos: Int = -1
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val tvChNum: TextView = view.findViewById(R.id.tvChNum)
@@ -65,8 +69,12 @@ class ChannelAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val ch = items[position]
-        holder.tvChNum.text = String.format(Locale.US, "%04d", ch.index)
+        val isPlayingNow = ch.serviceId == activeProgramId && activeProgramId.isNotEmpty()
+
+        holder.tvChNum.text = if (isPlayingNow) "▶ ${String.format(Locale.US, "%04d", ch.index)}" else String.format(Locale.US, "%04d", ch.index)
         holder.tvChIdent.text = ch.rawIdent
+        holder.tvChIdent.setTextColor(if (isPlayingNow) 0xFF38BDF8.toInt() else 0xFFFFFFFF.toInt())
+
         val icons = buildString {
             if (ch.isScrambled) append("💲 ")
             if (ch.isFav) append("❤️ ")
@@ -75,12 +83,23 @@ class ChannelAdapter(
         holder.tvChIcons.text = if (icons.isNotEmpty()) icons else "FTA"
         val satPart = if (ch.satName.isNotEmpty()) "${ch.satName} • " else ""
         holder.tvChMeta.text = "$satPart${ch.dvbSystem}"
-        holder.itemView.setOnClickListener { onPlayClick(ch) }
+
+        holder.itemView.setOnClickListener {
+            val now = System.currentTimeMillis()
+            if (lastClickedPos == position && (now - lastClickTime) < 450) {
+                onDoubleClickPlay(ch)
+                lastClickTime = 0
+            } else {
+                lastClickTime = now
+                lastClickedPos = position
+            }
+        }
         holder.btnChOptions.setOnClickListener { onOptionsClick(ch) }
     }
 
     override fun getItemCount(): Int = items.size
 }
+
 
 class ChannelsActivity : AppCompatActivity() {
     private lateinit var tvTitle: TextView
@@ -155,7 +174,11 @@ class ChannelsActivity : AppCompatActivity() {
 
         try { toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (_: Throwable) {}
 
-        adapter = ChannelAdapter(filteredChannels, onPlayClick = { ch -> showPlayerDialog(ch) }, onOptionsClick = { ch -> showPlayerDialog(ch) })
+                adapter = ChannelAdapter(
+            filteredChannels,
+            onDoubleClickPlay = { ch -> switchChannelOnStb(ch) },
+            onOptionsClick = { ch -> showPlayerDialog(ch) }
+        )
         rvChannels.layoutManager = LinearLayoutManager(this)
         rvChannels.adapter = adapter
 
@@ -338,7 +361,7 @@ class ChannelsActivity : AppCompatActivity() {
                     val batch = parseGmScreenChannels(chReply, fetchedList.size, satMap)
                     if (batch.isEmpty()) hasMore = false else {
                         fetchedList.addAll(batch)
-                        withContext(Dispatchers.Main) { updateStatus("Loaded ${fetchedList.size} Channels...") }
+                        withContext(Dispatchers.Main) { updateStatus("Loaded ${fetchedList.size} Channels...") 
                         if (batch.size < step) hasMore = false else fromIndex += step
                     }
                 }
@@ -347,6 +370,8 @@ class ChannelsActivity : AppCompatActivity() {
                     allChannels.clear(); allChannels.addAll(fetchedList)
                     applyChannelFilters("")
                     updateStatus("Ready: ${fetchedList.size} Channels • ${discoveredSatellites.size} Satellites")
+                                        startChannelSyncPolling()
+
                 }
             } catch (e: Exception) { withContext(Dispatchers.Main) { updateStatus("Error: ${e.message}") } }
         }
@@ -488,14 +513,168 @@ class ChannelsActivity : AppCompatActivity() {
         } catch (_: Throwable) {}
     }
 
-    private fun showPlayerDialog(ch: DvbChannel) {
-        Toast.makeText(this, "Selected: ${ch.rawIdent}", Toast.LENGTH_SHORT).show()
+        private fun showPlayerDialog(ch: DvbChannel) {
+        val options = arrayOf(
+            "📺 Switch Channel on TV (STB)",
+            "📱 Watch Stream on Phone",
+            "ℹ️ Channel Info"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> switchChannelOnStb(ch)
+                    1 -> streamChannelToPhone(ch)
+                    2 -> showChannelDetails(ch)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
-    private fun updateStatus(msg: String) { runOnUiThread { tvStatus.text = msg } }
+        private var channelSyncJob: Job? = null
 
+    private fun switchChannelOnStb(ch: DvbChannel) {
+        updateStatus("Switching STB to: ${ch.rawIdent}...")
+        scope.launch {
+            try {
+                val tvStateVal = if (isRadioMode) 1 else 0
+                val cmd = "{\"request\":\"101\",\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\"}"
+                sendRawXml(cmd)
+                delay(250)
+                withContext(Dispatchers.Main) {
+                    adapter.activeProgramId = ch.serviceId
+                    adapter.notifyDataSetChanged()
+                    updateStatus("Playing on TV: ${ch.rawIdent} (${ch.satName})")
+                    Toast.makeText(this@ChannelsActivity, "Switched to: ${ch.rawIdent}", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    updateStatus("Switch failed: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun startChannelSyncPolling() {
+        channelSyncJob?.cancel()
+        channelSyncJob = scope.launch {
+            while (isActive) {
+                try {
+                    if (layoutSatFinderTab.visibility != View.VISIBLE) {
+                        val inStr = inputStream
+                        val out = outputStream
+                        if (inStr != null && out != null) {
+                            if (inStr.available() > 0) {
+                                val msg = readGmScreenResponse(inStr)
+                                val newProgId = Regex("\"ProgramId\"\\s*:\\s*\"([^\"]+)\"").find(msg)?.groupValues?.get(1)
+                                if (!newProgId.isNullOrEmpty() && newProgId != adapter.activeProgramId) {
+                                    syncActiveChannelInUi(newProgId)
+                                }
+                            } else {
+                                out.write(wrapGmScreenPacket("{\"request\":\"100\"}"))
+                                out.flush()
+                                delay(350)
+                                if (inStr.available() > 0) {
+                                    val reply = readGmScreenResponse(inStr)
+                                    val currentProgId = Regex("\"ProgramId\"\\s*:\\s*\"([^\"]+)\"").find(reply)?.groupValues?.get(1)
+                                    if (!currentProgId.isNullOrEmpty() && currentProgId != adapter.activeProgramId) {
+                                        syncActiveChannelInUi(currentProgId)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {}
+                delay(2000)
+            }
+        }
+    }
+
+    private suspend fun syncActiveChannelInUi(progId: String) {
+        val matched = allChannels.find { it.serviceId == progId } ?: return
+        withContext(Dispatchers.Main) {
+            adapter.activeProgramId = progId
+            adapter.notifyDataSetChanged()
+            updateStatus("STB Active: ${matched.rawIdent} (${matched.satName})")
+            val posInFiltered = filteredChannels.indexOfFirst { it.serviceId == progId }
+            if (posInFiltered != -1) {
+                rvChannels.smoothScrollToPosition(posInFiltered)
+            }
+        }
+    }
+
+
+    private fun streamChannelToPhone(ch: DvbChannel) {
+        updateStatus("Starting stream: ${ch.rawIdent}...")
+        scope.launch {
+            try {
+                val tvStateVal = if (isRadioMode) 1 else 0
+                // Tune STB to the requested channel first
+                sendRawXml("{\"request\":\"101\",\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\"}")
+                delay(400)
+                // Request stream URL from ALi STB (Request 1003)
+                val out = outputStream
+                val inStr = inputStream
+                var streamUrl = "http://$currentIp:8000/"
+
+                if (out != null && inStr != null) {
+                    drainSocketBuffer(inStr)
+                    out.write(wrapGmScreenPacket("{\"request\":\"1003\",\"ProgramId\":\"${ch.serviceId}\"}"))
+                    out.flush()
+                    delay(400)
+                    val reply = readGmScreenResponse(inStr)
+                    val extractedUrl = Regex("\"(?:Url|StreamUrl|URL)\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                        .find(reply)?.groupValues?.get(1)
+                    if (!extractedUrl.isNullOrEmpty()) {
+                        streamUrl = extractedUrl
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    updateStatus("Streaming: ${ch.rawIdent}")
+                    try {
+                        val videoIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(android.net.Uri.parse(streamUrl), "video/*")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(Intent.createChooser(videoIntent, "Select Video Player (VLC / MX Player)"))
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this@ChannelsActivity,
+                            "Please install VLC or MX Player to play stream: $streamUrl",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    updateStatus("Stream error: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun showChannelDetails(ch: DvbChannel) {
+        val info = """
+            Channel Name: ${ch.rawIdent}
+            Channel Number: ${ch.index}
+            Satellite: ${ch.satName}
+            Program ID: ${ch.serviceId}
+            Encryption: ${if (ch.isScrambled) "Scrambled ($)" else "Free To Air (FTA)"}
+            Quality: ${if (ch.isHd) "HD" else "SD"}
+        """.trimIndent()
+
+        AlertDialog.Builder(this)
+            .setTitle("Channel Details")
+            .setMessage(info)
+            .setPositiveButton("OK", null)
+            .show()
+    }
     override fun onDestroy() {
         super.onDestroy()
+        channelSyncJob?.cancel()
         monitorJob?.cancel()
         scope.cancel()
         try { tcpSocket?.close() } catch (_: Throwable) {}
