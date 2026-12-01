@@ -636,28 +636,46 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun parseAndSyncReply(reply: String) {
+        private suspend fun parseAndSyncReply(reply: String) {
         if (reply.isEmpty()) return
-        val progId = Regex("\"(?:ProgramId|ServiceID)\"\\s*:\\s*\"?([^\",}]+)\"?").find(reply)?.groupValues?.get(1)?.trim()
-        val progIdx = Regex("\"ProgramIndex\"\\s*:\\s*\"?(\\d+)\"?").find(reply)?.groupValues?.get(1)?.toIntOrNull()
-        val srvName = Regex("\"ServiceName\"\\s*:\\s*\"([^\"]+)\"").find(reply)?.groupValues?.get(1)?.trim()
+
+        // Extract any possible ID, Index, or Name used by ALi / GX firmware
+        val progId = Regex("\"(?:ProgramId|ProgId|ServiceID|ProgramID)\"\\s*:\\s*\"?([^\",}]+)\"?", RegexOption.IGNORE_CASE)
+            .find(reply)?.groupValues?.get(1)?.trim()
+
+        val progIdx = Regex("\"(?:ProgramIndex|ChannelIndex|Index|CurrentIndex|ServiceIndex)\"\\s*:\\s*\"?(\\d+)\"?", RegexOption.IGNORE_CASE)
+            .find(reply)?.groupValues?.get(1)?.toIntOrNull()
+
+        val srvName = Regex("\"(?:ServiceName|ChannelName|ProgramName)\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+            .find(reply)?.groupValues?.get(1)?.trim()
 
         val matched = when {
-            !progId.isNullOrEmpty() -> allChannels.find { it.serviceId == progId }
-            progIdx != null -> allChannels.getOrNull(progIdx) ?: allChannels.find { it.index == progIdx + 1 }
-            !srvName.isNullOrEmpty() -> allChannels.find { it.rawIdent.equals(srvName, ignoreCase = true) }
+            !progId.isNullOrEmpty() && progId != "0" ->
+                allChannels.find { it.serviceId == progId || it.serviceId.endsWith(progId) }
+            progIdx != null ->
+                allChannels.getOrNull(progIdx) ?: allChannels.find { it.index == progIdx + 1 || it.index == progIdx }
+            !srvName.isNullOrEmpty() ->
+                allChannels.find { it.rawIdent.equals(srvName, ignoreCase = true) }
             else -> null
-        } ?: return
+        }
 
-        if (matched.serviceId != adapter.activeProgramId) {
-            withContext(Dispatchers.Main) {
-                adapter.activeProgramId = matched.serviceId
-                adapter.notifyDataSetChanged()
-                updateStatus("STB Active: ${matched.rawIdent} (${matched.satName})")
-                val posInFiltered = filteredChannels.indexOfFirst { it.serviceId == matched.serviceId }
-                if (posInFiltered != -1) {
-                    rvChannels.smoothScrollToPosition(posInFiltered)
+        if (matched != null) {
+            if (matched.serviceId != adapter.activeProgramId) {
+                withContext(Dispatchers.Main) {
+                    adapter.activeProgramId = matched.serviceId
+                    adapter.notifyDataSetChanged()
+                    updateStatus("STB Active: ${matched.rawIdent} (${matched.satName})")
+                    val posInFiltered = filteredChannels.indexOfFirst { it.serviceId == matched.serviceId }
+                    if (posInFiltered != -1) {
+                        rvChannels.smoothScrollToPosition(posInFiltered)
+                    }
                 }
+            }
+        } else {
+            // Show raw STB notification in status bar so we can see its exact format
+            val cleanPreview = reply.replace("\n", " ").take(85)
+            withContext(Dispatchers.Main) {
+                updateStatus("STB Msg: $cleanPreview")
             }
         }
     }
