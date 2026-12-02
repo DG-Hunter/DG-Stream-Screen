@@ -621,7 +621,7 @@ class ChannelsActivity : AppCompatActivity() {
                                 } else {
                                     out.write(wrapGmScreenPacket("{\"request\":\"1\"}"))
                                     out.flush()
-                                    delay(300)
+                                    delay(80)
                                     if (inStr.available() > 0) {
                                         val reply2 = readGmScreenResponse(inStr)
                                         parseAndSyncReply(reply2)
@@ -631,7 +631,7 @@ class ChannelsActivity : AppCompatActivity() {
                         }
                     }
                 } catch (_: Throwable) {}
-                delay(1500)
+                delay(350)
             }
         }
     }
