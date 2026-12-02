@@ -614,14 +614,14 @@ class ChannelsActivity : AppCompatActivity() {
                                 // 2. Query current playing channel (Request 3 & 1 in ALi/GX G-MScreen)
                                 out.write(wrapGmScreenPacket("{\"request\":\"3\"}"))
                                 out.flush()
-                                delay(300)
+                                delay(80)
                                 if (inStr.available() > 0) {
                                     val reply = readGmScreenResponse(inStr)
                                     parseAndSyncReply(reply)
                                 } else {
                                     out.write(wrapGmScreenPacket("{\"request\":\"1\"}"))
                                     out.flush()
-                                    delay(300)
+                                    delay(80)
                                     if (inStr.available() > 0) {
                                         val reply2 = readGmScreenResponse(inStr)
                                         parseAndSyncReply(reply2)
@@ -631,7 +631,7 @@ class ChannelsActivity : AppCompatActivity() {
                         }
                     }
                 } catch (_: Throwable) {}
-                delay(1500)
+                delay(350)
             }
         }
     }
