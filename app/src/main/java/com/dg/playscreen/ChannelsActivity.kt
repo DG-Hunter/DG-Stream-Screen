@@ -230,7 +230,7 @@ class ChannelsActivity : AppCompatActivity() {
         }
 
                       // Standard ALi / G-MScreen & GX Remote Key Map (Verified)
-      bindRemoteKey(R.id.btnPower, 0)
+      bindRemoteKey(R.id.btnPower, 25)
       bindRemoteKey(R.id.btnMute, 23)
       bindRemoteKey(R.id.btnTvRadio, 22)
       bindRemoteKey(R.id.btnRecall, 34)
@@ -257,13 +257,13 @@ class ChannelsActivity : AppCompatActivity() {
       bindRemoteKey(R.id.btnNum8, 20)
       bindRemoteKey(R.id.btnNum9, 21)
 
-      bindRemoteKey(R.id.btnAudio, 29)
+      bindRemoteKey(R.id.btnAudio, 28)
       bindRemoteKey(R.id.btnSub, 31)
 
       bindRemoteKey(R.id.btnMenu, 6)
       bindRemoteKey(R.id.btnExit, 7)
-      bindRemoteKey(R.id.btnInfo, 24)
-      bindRemoteKey(R.id.btnPage, 38) // F1
+      bindRemoteKey(R.id.btnInfo, 26)
+      bindRemoteKey(R.id.btnPage, 40) // F1
 
       // Navigation Arrows (Mapped to ALi 1=Up, 2=Down, 3=Left, 4=Right)
       bindRemoteKey(R.id.btnUp, 1)
