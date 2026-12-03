@@ -689,56 +689,60 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-        private fun streamChannelToPhone(ch: DvbChannel) {
-        updateStatus("Starting stream: ${ch.rawIdent}...")
+            private fun streamChannelToPhone(ch: DvbChannel) {
+        updateStatus("Requesting stream: ${ch.rawIdent}...")
         scope.launch {
             try {
                 val tvStateVal = if (isRadioMode) 1 else 0
                 val progIndex = ch.index - 1
-                // 1. Switch STB tuner to the requested channel first
-                sendRawXml("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}")
-                delay(300)
-
-                // 2. Request stream URL from ALi / GX STB (Request 1003 & 1004)
                 val out = outputStream
                 val inStr = inputStream
                 var streamUrl = ""
+                var rawReply = ""
 
                 if (out != null && inStr != null) {
                     drainSocketBuffer(inStr)
-                    out.write(wrapGmScreenPacket("{\"request\":\"1003\",\"ProgramId\":\"${ch.serviceId}\"}"))
+                    // 1. Switch channel on STB
+                    out.write(wrapGmScreenPacket("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"))
                     out.flush()
                     delay(350)
-                    val reply = readGmScreenResponse(inStr)
-                    val extractedUrl = Regex("\"(?:Url|StreamUrl|URL|Data)\"\\s*:\\s*\"((?:rtsp|http)[^\"]+)\"", RegexOption.IGNORE_CASE)
-                        .find(reply)?.groupValues?.get(1)
+                    drainSocketBuffer(inStr)
+
+                    // 2. Request Sat2IP / G-MScreen stream activation (Request 1004 & 1002)
+                    out.write(wrapGmScreenPacket("{\"request\":\"1004\",\"ProgramId\":\"${ch.serviceId}\"}"))
+                    out.flush()
+                    delay(450)
+                    rawReply = readGmScreenResponse(inStr)
+
+                    if (!rawReply.contains("rtsp", ignoreCase = true) && !rawReply.contains("http", ignoreCase = true)) {
+                        out.write(wrapGmScreenPacket("{\"request\":\"1002\",\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}"))
+                        out.flush()
+                        delay(450)
+                        val reply2 = readGmScreenResponse(inStr)
+                        if (reply2.isNotEmpty()) rawReply = reply2
+                    }
+
+                    val extractedUrl = Regex("((?:rtsp|http)://[^\"\\s,}\\]]+)", RegexOption.IGNORE_CASE)
+                        .find(rawReply)?.groupValues?.get(1)
                     if (!extractedUrl.isNullOrEmpty()) {
                         streamUrl = extractedUrl
                     }
                 }
 
-                                withContext(Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
                     adapter.notifyDataSetChanged()
-                    updateStatus("Streaming: ${ch.rawIdent}")
+                    updateStatus("Stream Reply: ${rawReply.take(60)}")
 
-                    try {
-                        val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
-                            putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
-                            putExtra("STREAM_URL", streamUrl)
-                            putExtra("STB_IP", currentIp)
-                            putExtra("PROGRAM_ID", ch.serviceId)
-                        }
-                        startActivity(playerIntent)
-                    } catch (err: Throwable) {
-                        AlertDialog.Builder(this@ChannelsActivity)
-                            .setTitle("Player Launch Error")
-                            .setMessage("Reason: ${err.javaClass.simpleName}\n${err.message}")
-                            .setPositiveButton("OK", null)
-                            .show()
+                    val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
+                        putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
+                        putExtra("STREAM_URL", streamUrl)
+                        putExtra("RAW_REPLY", rawReply)
+                        putExtra("STB_IP", currentIp)
+                        putExtra("PROGRAM_ID", ch.serviceId)
                     }
+                    startActivity(playerIntent)
                 }
-
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     updateStatus("Stream error: ${e.message}")
@@ -746,6 +750,7 @@ class ChannelsActivity : AppCompatActivity() {
             }
         }
     }
+
 
 
     private fun showChannelDetails(ch: DvbChannel) {
