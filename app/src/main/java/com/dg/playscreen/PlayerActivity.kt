@@ -224,21 +224,26 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         releasePlayer()
     }
 
-        private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
+            private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
+    private var urlsInitialized = false
 
-                private fun startPlayback() {
+    private fun startPlayback() {
         if (!isSurfaceReady) return
 
         val rawUrl = intent.getStringExtra("STREAM_URL") ?: ""
         val rawReply = intent.getStringExtra("RAW_REPLY") ?: ""
 
-        if (fallbackUrls.isEmpty()) {
+        if (!urlsInitialized) {
+            urlsInitialized = true
+            fallbackUrls.clear()
             if (rawUrl.isNotEmpty()) {
                 fallbackUrls.add(rawUrl)
             }
+            if (stbIp.isNotEmpty() && !fallbackUrls.contains("http://$stbIp:8000/")) {
+                fallbackUrls.add("http://$stbIp:8000/")
+            }
             if (stbIp.isNotEmpty()) {
                 fallbackUrls.add("rtsp://$stbIp:554/0")
-                fallbackUrls.add("rtsp://$stbIp:554/live")
             }
         }
 
@@ -246,24 +251,23 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
 
         currentStreamUrl = fallbackUrls[fallbackIndex]
         tvStatus.text = if (rawReply.isNotEmpty()) {
-            "STB: ${rawReply.take(42)} | $currentStreamUrl"
+            "STB: ${rawReply.take(45)} | $currentStreamUrl"
         } else {
             "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
         }
 
         try {
             releasePlayer()
-            exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this).build().also { exo ->
+            val httpFactory = com.google.android.exoplayer2.upstream.DefaultHttpDataSource.Factory()
+                .setUserAgent("Lavf/58.76.100")
+                .setAllowCrossProtocolRedirects(true)
+
+            exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this)
+                .setMediaSourceFactory(com.google.android.exoplayer2.source.DefaultMediaSourceFactory(httpFactory))
+                .build().also { exo ->
                 exo.setVideoSurfaceView(surfaceView)
                 val mediaItem = com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(currentStreamUrl))
-                if (currentStreamUrl.startsWith("rtsp://")) {
-                    val rtspSource = com.google.android.exoplayer2.source.rtsp.RtspMediaSource.Factory()
-                        .setForceUseRtpTcp(true)
-                        .createMediaSource(mediaItem)
-                    exo.setMediaSource(rtspSource)
-                } else {
-                    exo.setMediaItem(mediaItem)
-                }
+                exo.setMediaItem(mediaItem)
                 exo.playWhenReady = true
 
                 exo.addListener(object : com.google.android.exoplayer2.Player.Listener {
