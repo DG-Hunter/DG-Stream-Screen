@@ -226,31 +226,27 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
 
         private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
 
-            private fun startPlayback() {
+                private fun startPlayback() {
         if (!isSurfaceReady) return
 
-        val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
         val rawUrl = intent.getStringExtra("STREAM_URL") ?: ""
         val rawReply = intent.getStringExtra("RAW_REPLY") ?: ""
 
-        if (fallbackUrls.none { it.contains(":8080/") } && stbIp.isNotEmpty()) {
-            fallbackUrls.clear()
-            if (rawUrl.isNotEmpty()) fallbackUrls.add(rawUrl)
-            fallbackUrls.add("http://$stbIp:8080/live")
-            fallbackUrls.add("http://$stbIp:8080/stream")
-            if (progId.isNotEmpty()) {
-                fallbackUrls.add("http://$stbIp:8080/$progId")
+        if (fallbackUrls.isEmpty()) {
+            if (rawUrl.isNotEmpty()) {
+                fallbackUrls.add(rawUrl)
             }
-            fallbackUrls.add("http://$stbIp:8080/video.ts")
-            fallbackUrls.add("http://$stbIp:8080/")
-            fallbackUrls.add("rtsp://$stbIp:554/0")
+            if (stbIp.isNotEmpty()) {
+                fallbackUrls.add("rtsp://$stbIp:554/0")
+                fallbackUrls.add("rtsp://$stbIp:554/live")
+            }
         }
 
         if (fallbackUrls.isEmpty()) return
 
         currentStreamUrl = fallbackUrls[fallbackIndex]
         tvStatus.text = if (rawReply.isNotEmpty()) {
-            "STB: ${rawReply.take(40)} | $currentStreamUrl"
+            "STB: ${rawReply.take(42)} | $currentStreamUrl"
         } else {
             "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
         }
