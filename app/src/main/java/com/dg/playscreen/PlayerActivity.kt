@@ -227,11 +227,12 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
     private var urlsInitialized = false
 
-    private fun startPlayback() {
+        private fun startPlayback() {
         if (!isSurfaceReady) return
 
         val rawUrl = intent.getStringExtra("STREAM_URL") ?: ""
         val rawReply = intent.getStringExtra("RAW_REPLY") ?: ""
+        val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
 
         if (!urlsInitialized) {
             urlsInitialized = true
@@ -239,11 +240,12 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             if (rawUrl.isNotEmpty()) {
                 fallbackUrls.add(rawUrl)
             }
-            if (stbIp.isNotEmpty() && !fallbackUrls.contains("http://$stbIp:8000/")) {
-                fallbackUrls.add("http://$stbIp:8000/")
-            }
             if (stbIp.isNotEmpty()) {
-                fallbackUrls.add("rtsp://$stbIp:554/0")
+                if (progId.isNotEmpty()) {
+                    fallbackUrls.add("http://$stbIp:8000/$progId")
+                }
+                fallbackUrls.add("http://$stbIp:8000/stream.ts")
+                fallbackUrls.add("http://$stbIp:8000/")
             }
         }
 
@@ -251,7 +253,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
 
         currentStreamUrl = fallbackUrls[fallbackIndex]
         tvStatus.text = if (rawReply.isNotEmpty()) {
-            "STB: ${rawReply.take(45)} | $currentStreamUrl"
+            "STB: ${rawReply.take(55)} | $currentStreamUrl"
         } else {
             "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
         }
@@ -299,8 +301,9 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun openInExternalPlayer() {
-        val urlToOpen = if (currentStreamUrl.isNotEmpty()) currentStreamUrl else "rtsp://$stbIp:554/live"
+        private fun openInExternalPlayer() {
+        releasePlayer()
+        val urlToOpen = if (currentStreamUrl.isNotEmpty()) currentStreamUrl else "http://$stbIp:8000/"
         try {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(Uri.parse(urlToOpen), "video/*")
