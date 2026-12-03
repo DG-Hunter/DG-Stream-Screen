@@ -298,7 +298,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-            private fun releasePlayer() {
+                private fun releasePlayer() {
         try {
             exoPlayer?.release()
             exoPlayer = null
@@ -308,3 +308,9 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             mediaPlayer = null
         } catch (_: Throwable) {}
     }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        releasePlayer()
+    }
+}
