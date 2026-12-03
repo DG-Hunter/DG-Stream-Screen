@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.view.SurfaceView
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -14,30 +15,34 @@ import com.google.android.exoplayer2.ExoPlayer
 import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.PlaybackException
 import com.google.android.exoplayer2.Player
-import com.google.android.exoplayer2.ui.StyledPlayerView
 
 class PlayerActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
-    private lateinit var playerView: StyledPlayerView
+    private lateinit var surfaceView: SurfaceView
     private lateinit var tvChannelName: TextView
     private lateinit var tvStatus: TextView
     private lateinit var topControlBar: LinearLayout
+    private lateinit var bottomControlBar: LinearLayout
+    private lateinit var btnPlayPause: Button
 
     private var currentStreamUrl: String = ""
     private var stbIp: String = ""
     private var fallbackUrls = mutableListOf<String>()
     private var fallbackIndex = 0
     private var isLandscape = false
+    private var controlsVisible = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_player)
 
-        playerView = findViewById(R.id.playerView)
+        surfaceView = findViewById(R.id.videoSurfaceView)
         tvChannelName = findViewById(R.id.tvPlayerChannelName)
         tvStatus = findViewById(R.id.tvPlayerStatus)
         topControlBar = findViewById(R.id.topControlBar)
+        bottomControlBar = findViewById(R.id.bottomControlBar)
+        btnPlayPause = findViewById(R.id.btnPlayPause)
 
         val channelName = intent.getStringExtra("CHANNEL_NAME") ?: "Live TV"
         val rawUrl = intent.getStringExtra("STREAM_URL") ?: ""
@@ -84,9 +89,23 @@ class PlayerActivity : AppCompatActivity() {
             openInExternalPlayer()
         }
 
-        playerView.setControllerVisibilityListener(StyledPlayerView.ControllerVisibilityListener { visibility ->
-            topControlBar.visibility = if (visibility == View.VISIBLE) View.VISIBLE else View.GONE
-        })
+        btnPlayPause.setOnClickListener {
+            val exo = player ?: return@setOnClickListener
+            if (exo.isPlaying) {
+                exo.pause()
+                btnPlayPause.text = "▶ Play"
+            } else {
+                exo.play()
+                btnPlayPause.text = "⏸ Pause"
+            }
+        }
+
+        surfaceView.setOnClickListener {
+            controlsVisible = !controlsVisible
+            val vis = if (controlsVisible) View.VISIBLE else View.GONE
+            topControlBar.visibility = vis
+            bottomControlBar.visibility = vis
+        }
 
         initializePlayer()
     }
@@ -103,7 +122,7 @@ class PlayerActivity : AppCompatActivity() {
         try {
             player?.release()
             player = ExoPlayer.Builder(this).build().also { exo ->
-                playerView.player = exo
+                exo.setVideoSurfaceView(surfaceView)
                 val mediaItem = MediaItem.fromUri(Uri.parse(currentStreamUrl))
                 exo.setMediaItem(mediaItem)
                 exo.playWhenReady = true
@@ -112,7 +131,10 @@ class PlayerActivity : AppCompatActivity() {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         when (playbackState) {
                             Player.STATE_BUFFERING -> tvStatus.text = "Buffering stream..."
-                            Player.STATE_READY -> tvStatus.text = "Live • $currentStreamUrl"
+                            Player.STATE_READY -> {
+                                tvStatus.text = "Live • $currentStreamUrl"
+                                btnPlayPause.text = "⏸ Pause"
+                            }
                             Player.STATE_ENDED -> tvStatus.text = "Stream ended"
                             else -> {}
                         }
