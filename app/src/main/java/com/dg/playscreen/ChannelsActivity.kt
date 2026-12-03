@@ -717,19 +717,28 @@ class ChannelsActivity : AppCompatActivity() {
                     }
                 }
 
-                withContext(Dispatchers.Main) {
+                                withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
                     adapter.notifyDataSetChanged()
                     updateStatus("Streaming: ${ch.rawIdent}")
 
-                    val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
-                        putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
-                        putExtra("STREAM_URL", streamUrl)
-                        putExtra("STB_IP", currentIp)
-                        putExtra("PROGRAM_ID", ch.serviceId)
+                    try {
+                        val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
+                            putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
+                            putExtra("STREAM_URL", streamUrl)
+                            putExtra("STB_IP", currentIp)
+                            putExtra("PROGRAM_ID", ch.serviceId)
+                        }
+                        startActivity(playerIntent)
+                    } catch (err: Throwable) {
+                        AlertDialog.Builder(this@ChannelsActivity)
+                            .setTitle("Player Launch Error")
+                            .setMessage("Reason: ${err.javaClass.simpleName}\n${err.message}")
+                            .setPositiveButton("OK", null)
+                            .show()
                     }
-                    startActivity(playerIntent)
                 }
+
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     updateStatus("Stream error: ${e.message}")
