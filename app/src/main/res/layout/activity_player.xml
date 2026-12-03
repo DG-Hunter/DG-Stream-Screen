@@ -5,14 +5,12 @@
     android:background="#000000"
     android:keepScreenOn="true">
 
-    <!-- Native Android SurfaceView (100% Compatible with Android 6/7+) -->
     <SurfaceView
         android:id="@+id/videoSurfaceView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_gravity="center" />
 
-    <!-- Top Floating Bar -->
     <LinearLayout
         android:id="@+id/topControlBar"
         android:layout_width="match_parent"
@@ -98,7 +96,6 @@
             android:paddingRight="8dp" />
     </LinearLayout>
 
-    <!-- Bottom Modern Control Bar -->
     <LinearLayout
         android:id="@+id/bottomControlBar"
         android:layout_width="match_parent"
@@ -121,3 +118,4 @@
     </LinearLayout>
 
 </FrameLayout>
+
