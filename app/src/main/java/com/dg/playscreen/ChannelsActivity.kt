@@ -263,7 +263,7 @@ class ChannelsActivity : AppCompatActivity() {
       bindRemoteKey(R.id.btnMenu, 6)
       bindRemoteKey(R.id.btnExit, 7)
       bindRemoteKey(R.id.btnInfo, 11)
-      bindRemoteKey(R.id.btnPage, 43) // F1
+      bindRemoteKey(R.id.btnPage, 36) // F1
 
       // Navigation Arrows (Mapped to ALi 1=Up, 2=Down, 3=Left, 4=Right)
       bindRemoteKey(R.id.btnUp, 1)
@@ -689,12 +689,11 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-                    private fun streamChannelToPhone(ch: DvbChannel) {
-        updateStatus("Starting stream: ${ch.rawIdent}...")
+                        private fun streamChannelToPhone(ch: DvbChannel) {
+        updateStatus("Requesting SAT>IP stream: ${ch.rawIdent}...")
         scope.launch {
             try {
-                val tvStateVal = if (isRadioMode) 1 else 0
-                val progIndex = ch.index - 1
+                val tvStateStr = if (isRadioMode) "1" else "0"
                 val out = outputStream
                 val inStr = inputStream
                 var streamUrl = ""
@@ -702,18 +701,14 @@ class ChannelsActivity : AppCompatActivity() {
 
                 if (out != null && inStr != null) {
                     drainSocketBuffer(inStr)
-                    out.write(wrapGmScreenPacket("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"))
+                    // Official G-MScreen SAT>IP Stream Request (1009)
+                    val req1009 = "{\"request\":\"1009\",\"TvState\":\"$tvStateStr\",\"ProgramId\":\"${ch.serviceId}\",\"array\":[{\"TvState\":\"$tvStateStr\",\"ProgramId\":\"${ch.serviceId}\"}]}"
+                    out.write(wrapGmScreenPacket(req1009))
                     out.flush()
-                    delay(400)
-                    drainSocketBuffer(inStr)
-
-                    // Safe Request 1003 to ask STB for the active stream URL
-                    out.write(wrapGmScreenPacket("{\"request\":\"1003\",\"ProgramId\":\"${ch.serviceId}\"}"))
-                    out.flush()
-                    delay(400)
+                    delay(500)
                     rawReply = readGmScreenResponse(inStr)
 
-                    val extractedUrl = Regex("((?:rtsp|http)://[^\"\\s,}\\]]+)", RegexOption.IGNORE_CASE)
+                    val extractedUrl = Regex("(rtsp://[^\"\\s,}\\]]+)", RegexOption.IGNORE_CASE)
                         .find(rawReply)?.groupValues?.get(1)
                     if (!extractedUrl.isNullOrEmpty()) {
                         streamUrl = extractedUrl
@@ -723,7 +718,7 @@ class ChannelsActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
                     adapter.notifyDataSetChanged()
-                    updateStatus("Stream Reply: ${rawReply.take(55)}")
+                    updateStatus("SAT>IP: ${if (streamUrl.isNotEmpty()) streamUrl.take(45) else rawReply.take(50)}")
 
                     val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
                         putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
@@ -741,6 +736,7 @@ class ChannelsActivity : AppCompatActivity() {
             }
         }
     }
+
 
     private fun showChannelDetails(ch: DvbChannel) {
         val info = """
