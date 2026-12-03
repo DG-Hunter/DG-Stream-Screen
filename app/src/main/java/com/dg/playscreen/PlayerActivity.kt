@@ -226,26 +226,34 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
 
         private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
 
-        private fun startPlayback() {
+            private fun startPlayback() {
         if (!isSurfaceReady) return
 
-        if (fallbackUrls.none { it.contains(":554/") } && stbIp.isNotEmpty()) {
-            val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
+        val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
+        val rawUrl = intent.getStringExtra("STREAM_URL") ?: ""
+        val rawReply = intent.getStringExtra("RAW_REPLY") ?: ""
+
+        if (fallbackUrls.none { it.contains(":8080/") } && stbIp.isNotEmpty()) {
             fallbackUrls.clear()
-            fallbackUrls.add("rtsp://$stbIp:554/0")
-            fallbackUrls.add("rtsp://$stbIp:554/live")
-            fallbackUrls.add("rtsp://$stbIp:554/1")
+            if (rawUrl.isNotEmpty()) fallbackUrls.add(rawUrl)
+            fallbackUrls.add("http://$stbIp:8080/live")
+            fallbackUrls.add("http://$stbIp:8080/stream")
             if (progId.isNotEmpty()) {
-                fallbackUrls.add("rtsp://$stbIp:554/$progId")
-                fallbackUrls.add("http://$stbIp:8000/$progId")
+                fallbackUrls.add("http://$stbIp:8080/$progId")
             }
-            fallbackUrls.add("http://$stbIp:8000/")
+            fallbackUrls.add("http://$stbIp:8080/video.ts")
+            fallbackUrls.add("http://$stbIp:8080/")
+            fallbackUrls.add("rtsp://$stbIp:554/0")
         }
 
         if (fallbackUrls.isEmpty()) return
 
         currentStreamUrl = fallbackUrls[fallbackIndex]
-        tvStatus.text = "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
+        tvStatus.text = if (rawReply.isNotEmpty()) {
+            "STB: ${rawReply.take(40)} | $currentStreamUrl"
+        } else {
+            "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
+        }
 
         try {
             releasePlayer()
