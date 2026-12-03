@@ -29,7 +29,7 @@ jobs:
                       </intent-filter>
                   </activity>
                   <activity {p}:name=".ChannelsActivity" {p}:exported="false" />
-                  <activity {p}:name=".PlayerActivity" {p}:configChanges="orientation|screenSize|keyboardHidden" {p}:exported="false" />
+                  <activity {p}:name=".PlayerActivity" {p}:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" {p}:configChanges="orientation|screenSize|keyboardHidden" {p}:exported="false" />
               </application>
 
           </manifest>"""
