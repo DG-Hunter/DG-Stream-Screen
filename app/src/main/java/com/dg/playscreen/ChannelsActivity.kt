@@ -689,16 +689,15 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-                            private fun streamChannelToPhone(ch: DvbChannel) {
-        updateStatus("Activating port 8000 stream: ${ch.rawIdent}...")
+                       private fun streamChannelToPhone(ch: DvbChannel) {
+        updateStatus("Requesting stream URL: ${ch.rawIdent}...")
         scope.launch {
             try {
                 val tvStateVal = if (isRadioMode) 1 else 0
-                val tvStateStr = if (isRadioMode) "1" else "0"
                 val progIndex = ch.index - 1
                 val out = outputStream
                 val inStr = inputStream
-                var streamUrl = "http://$currentIp:8000/"
+                var streamUrl = ""
                 var rawReply = ""
 
                 if (out != null && inStr != null) {
@@ -706,22 +705,15 @@ class ChannelsActivity : AppCompatActivity() {
                     // 1. Switch channel on STB
                     out.write(wrapGmScreenPacket("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"))
                     out.flush()
-                    delay(350)
+                    delay(400)
                     drainSocketBuffer(inStr)
 
-                    // 2. Activate HTTP Port 8000 Stream (Request 1005 & 1009)
-                    out.write(wrapGmScreenPacket("{\"request\":\"1005\",\"TvState\":\"$tvStateStr\",\"ProgramId\":\"${ch.serviceId}\"}"))
+                    // 2. Request Stream URL using integer TvState & ProgramIndex (ALi standard)
+                    val req1009 = "{\"request\":\"1009\",\"TvState\":$tvStateVal,\"array\":[{\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"
+                    out.write(wrapGmScreenPacket(req1009))
                     out.flush()
-                    delay(350)
+                    delay(600)
                     rawReply = readGmScreenResponse(inStr).replace("\\/", "/")
-
-                    if (!rawReply.contains("8000")) {
-                        out.write(wrapGmScreenPacket("{\"request\":\"1009\",\"TvState\":\"$tvStateStr\",\"ProgramId\":\"${ch.serviceId}\",\"array\":[{\"TvState\":\"$tvStateStr\",\"ProgramId\":\"${ch.serviceId}\"}]}"))
-                        out.flush()
-                        delay(400)
-                        val reply2 = readGmScreenResponse(inStr).replace("\\/", "/")
-                        if (reply2.isNotEmpty()) rawReply = reply2
-                    }
 
                     val extractedUrl = Regex("((?:http|rtsp)://[^\"\\s,}\\]]+)", RegexOption.IGNORE_CASE)
                         .find(rawReply)?.groupValues?.get(1)
@@ -733,7 +725,6 @@ class ChannelsActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
                     adapter.notifyDataSetChanged()
-                    updateStatus("Port 8000: ${if (rawReply.isNotEmpty()) rawReply.take(45) else streamUrl}")
 
                     val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
                         putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
