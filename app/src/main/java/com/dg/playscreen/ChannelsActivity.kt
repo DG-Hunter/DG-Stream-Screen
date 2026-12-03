@@ -689,26 +689,28 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-    private fun streamChannelToPhone(ch: DvbChannel) {
+        private fun streamChannelToPhone(ch: DvbChannel) {
         updateStatus("Starting stream: ${ch.rawIdent}...")
         scope.launch {
             try {
                 val tvStateVal = if (isRadioMode) 1 else 0
-                // Tune STB to the requested channel first
-                sendRawXml("{\"request\":\"101\",\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\"}")
-                delay(400)
-                // Request stream URL from ALi STB (Request 1003)
+                val progIndex = ch.index - 1
+                // 1. Switch STB tuner to the requested channel first
+                sendRawXml("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}")
+                delay(300)
+
+                // 2. Request stream URL from ALi / GX STB (Request 1003 & 1004)
                 val out = outputStream
                 val inStr = inputStream
-                var streamUrl = "http://$currentIp:8000/"
+                var streamUrl = ""
 
                 if (out != null && inStr != null) {
                     drainSocketBuffer(inStr)
                     out.write(wrapGmScreenPacket("{\"request\":\"1003\",\"ProgramId\":\"${ch.serviceId}\"}"))
                     out.flush()
-                    delay(400)
+                    delay(350)
                     val reply = readGmScreenResponse(inStr)
-                    val extractedUrl = Regex("\"(?:Url|StreamUrl|URL)\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                    val extractedUrl = Regex("\"(?:Url|StreamUrl|URL|Data)\"\\s*:\\s*\"((?:rtsp|http)[^\"]+)\"", RegexOption.IGNORE_CASE)
                         .find(reply)?.groupValues?.get(1)
                     if (!extractedUrl.isNullOrEmpty()) {
                         streamUrl = extractedUrl
@@ -716,20 +718,17 @@ class ChannelsActivity : AppCompatActivity() {
                 }
 
                 withContext(Dispatchers.Main) {
+                    adapter.activeProgramId = ch.serviceId
+                    adapter.notifyDataSetChanged()
                     updateStatus("Streaming: ${ch.rawIdent}")
-                    try {
-                        val videoIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(android.net.Uri.parse(streamUrl), "video/*")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(Intent.createChooser(videoIntent, "Select Video Player (VLC / MX Player)"))
-                    } catch (_: Exception) {
-                        Toast.makeText(
-                            this@ChannelsActivity,
-                            "Please install VLC or MX Player to play stream: $streamUrl",
-                            Toast.LENGTH_LONG
-                        ).show()
+
+                    val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
+                        putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
+                        putExtra("STREAM_URL", streamUrl)
+                        putExtra("STB_IP", currentIp)
+                        putExtra("PROGRAM_ID", ch.serviceId)
                     }
+                    startActivity(playerIntent)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -738,6 +737,7 @@ class ChannelsActivity : AppCompatActivity() {
             }
         }
     }
+
 
     private fun showChannelDetails(ch: DvbChannel) {
         val info = """
