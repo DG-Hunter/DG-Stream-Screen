@@ -226,33 +226,40 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
 
         private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
 
-    private fun startPlayback() {
+        private fun startPlayback() {
         if (!isSurfaceReady) return
 
-        if (fallbackUrls.none { it.endsWith("/0") } && stbIp.isNotEmpty()) {
+        if (fallbackUrls.none { it.contains(":554/") } && stbIp.isNotEmpty()) {
             val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
-            fallbackUrls.add(0, "rtsp://$stbIp:554/0")
+            fallbackUrls.clear()
+            fallbackUrls.add("rtsp://$stbIp:554/0")
+            fallbackUrls.add("rtsp://$stbIp:554/live")
+            fallbackUrls.add("rtsp://$stbIp:554/1")
             if (progId.isNotEmpty()) {
-                fallbackUrls.add(1, "http://$stbIp:8000/$progId")
+                fallbackUrls.add("rtsp://$stbIp:554/$progId")
+                fallbackUrls.add("http://$stbIp:8000/$progId")
             }
+            fallbackUrls.add("http://$stbIp:8000/")
         }
 
         if (fallbackUrls.isEmpty()) return
 
         currentStreamUrl = fallbackUrls[fallbackIndex]
-        val rawReply = intent.getStringExtra("RAW_REPLY") ?: ""
-        tvStatus.text = if (rawReply.isNotEmpty() && fallbackIndex == 0) {
-            "STB: ${rawReply.take(45)} | $currentStreamUrl"
-        } else {
-            "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
-        }
+        tvStatus.text = "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
 
         try {
             releasePlayer()
             exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this).build().also { exo ->
                 exo.setVideoSurfaceView(surfaceView)
                 val mediaItem = com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(currentStreamUrl))
-                exo.setMediaItem(mediaItem)
+                if (currentStreamUrl.startsWith("rtsp://")) {
+                    val rtspSource = com.google.android.exoplayer2.source.rtsp.RtspMediaSource.Factory()
+                        .setForceUseRtpTcp(true)
+                        .createMediaSource(mediaItem)
+                    exo.setMediaSource(rtspSource)
+                } else {
+                    exo.setMediaItem(mediaItem)
+                }
                 exo.playWhenReady = true
 
                 exo.addListener(object : com.google.android.exoplayer2.Player.Listener {
@@ -283,7 +290,6 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             tvStatus.text = "Init error: ${e.message}"
         }
     }
-
 
     private fun openInExternalPlayer() {
         val urlToOpen = if (currentStreamUrl.isNotEmpty()) currentStreamUrl else "rtsp://$stbIp:554/live"
