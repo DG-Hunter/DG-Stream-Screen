@@ -1,21 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://android.com"
-    xmlns:app="http://android.com"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#000000"
     android:keepScreenOn="true">
 
-    <!-- Classic ExoPlayer 2.18.7 View (Supports Android 5, 6, 7+) -->
-    <com.google.android.exoplayer2.ui.StyledPlayerView
-        android:id="@+id/playerView"
+    <!-- Native Android SurfaceView (100% Compatible with Android 6/7+) -->
+    <SurfaceView
+        android:id="@+id/videoSurfaceView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        app:show_buffering="when_playing"
-        app:use_controller="true"
-        app:resize_mode="fit" />
+        android:layout_gravity="center" />
 
-    <!-- Top Floating Glass Bar -->
+    <!-- Top Floating Bar -->
     <LinearLayout
         android:id="@+id/topControlBar"
         android:layout_width="match_parent"
@@ -99,6 +96,28 @@
             android:background="#0284C7"
             android:paddingLeft="8dp"
             android:paddingRight="8dp" />
+    </LinearLayout>
+
+    <!-- Bottom Modern Control Bar -->
+    <LinearLayout
+        android:id="@+id/bottomControlBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="#BB0B0F19"
+        android:padding="10dp">
+
+        <Button
+            android:id="@+id/btnPlayPause"
+            android:layout_width="120dp"
+            android:layout_height="40dp"
+            android:text="⏸ Pause"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:background="#1E293B" />
     </LinearLayout>
 
 </FrameLayout>
