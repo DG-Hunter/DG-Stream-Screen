@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://android.com"
+    xmlns:app="http://android.com"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:keepScreenOn="true">
+
+    <!-- Modern Media3 Video Player -->
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/playerView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:show_buffering="when_playing"
+        app:use_controller="true"
+        app:resize_mode="fit" />
+
+    <!-- Top Floating Glass Bar -->
+    <LinearLayout
+        android:id="@+id/topControlBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="#AA0B0F19"
+        android:padding="10dp">
+
+        <Button
+            android:id="@+id/btnBackPlayer"
+            android:layout_width="42dp"
+            android:layout_height="38dp"
+            android:text="⬅"
+            android:textSize="16sp"
+            android:textColor="#FFFFFF"
+            android:background="#1E293B" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginLeft="10dp"
+            android:layout_marginRight="8dp">
+
+            <TextView
+                android:id="@+id/tvPlayerChannelName"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Channel Name"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:singleLine="true"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/tvPlayerStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Connecting to STB Stream..."
+                android:textColor="#38BDF8"
+                android:textSize="11sp"
+                android:singleLine="true" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnRotateScreen"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:text="🔄 Rotate"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#F8FAFC"
+            android:background="#1E293B"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:layout_marginRight="6dp" />
+
+        <Button
+            android:id="@+id/btnExternalPlayer"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:text="📺 VLC / MX"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:background="#0284C7"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp" />
+    </LinearLayout>
+
+</FrameLayout>
