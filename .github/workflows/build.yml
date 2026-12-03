@@ -21,7 +21,7 @@ jobs:
               <uses-permission {p}:name="{p}.permission.ACCESS_WIFI_STATE" />
               <uses-permission {p}:name="{p}.permission.CHANGE_WIFI_MULTICAST_STATE" />
               <uses-permission {p}:name="{p}.permission.VIBRATE" />
-              <application {p}:name="androidx.multidex.MultiDexApplication" {p}:allowBackup="true" {p}:label="DG Play Screen" {p}:supportsRtl="true" {p}:theme="@style/Theme.AppCompat.NoActionBar">
+                            <application {p}:name="androidx.multidex.MultiDexApplication" {p}:allowBackup="true" {p}:label="DG Play Screen" {p}:supportsRtl="true" {p}:usesCleartextTraffic="true" {p}:theme="@style/Theme.AppCompat.NoActionBar">
                   <activity {p}:name=".MainActivity" {p}:configChanges="orientation|screenSize|keyboardHidden" {p}:exported="true">
                       <intent-filter>
                           <action {p}:name="{p}.intent.action.MAIN" />
@@ -29,7 +29,9 @@ jobs:
                       </intent-filter>
                   </activity>
                   <activity {p}:name=".ChannelsActivity" {p}:exported="false" />
+                  <activity {p}:name=".PlayerActivity" {p}:configChanges="orientation|screenSize|keyboardHidden" {p}:exported="false" />
               </application>
+
           </manifest>"""
           open("app/src/main/AndroidManifest.xml", "w").write(xml)
 
