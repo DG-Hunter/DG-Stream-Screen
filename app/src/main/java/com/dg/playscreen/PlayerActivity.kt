@@ -224,38 +224,66 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         releasePlayer()
     }
 
+        private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
+
     private fun startPlayback() {
-        if (!isSurfaceReady || fallbackUrls.isEmpty()) return
+        if (!isSurfaceReady) return
+
+        if (fallbackUrls.none { it.endsWith("/0") } && stbIp.isNotEmpty()) {
+            val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
+            fallbackUrls.add(0, "rtsp://$stbIp:554/0")
+            if (progId.isNotEmpty()) {
+                fallbackUrls.add(1, "http://$stbIp:8000/$progId")
+            }
+        }
+
+        if (fallbackUrls.isEmpty()) return
 
         currentStreamUrl = fallbackUrls[fallbackIndex]
-        tvStatus.text = "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
+        val rawReply = intent.getStringExtra("RAW_REPLY") ?: ""
+        tvStatus.text = if (rawReply.isNotEmpty() && fallbackIndex == 0) {
+            "STB: ${rawReply.take(45)} | $currentStreamUrl"
+        } else {
+            "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
+        }
 
         try {
             releasePlayer()
-            mediaPlayer = MediaPlayer().apply {
-                setAudioStreamType(AudioManager.STREAM_MUSIC)
-                setDisplay(surfaceHolder)
-                setDataSource(this@PlayerActivity, Uri.parse(currentStreamUrl))
-                setOnPreparedListener { mp ->
-                    tvStatus.text = "Live • $currentStreamUrl"
-                    btnPlayPause.text = "⏸ Pause"
-                    mp.start()
-                }
-                setOnErrorListener { _, what, extra ->
-                    if (fallbackIndex + 1 < fallbackUrls.size) {
-                        fallbackIndex++
-                        startPlayback()
-                    } else {
-                        tvStatus.text = "Stream error ($what/$extra). Try VLC / MX button."
+            exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this).build().also { exo ->
+                exo.setVideoSurfaceView(surfaceView)
+                val mediaItem = com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(currentStreamUrl))
+                exo.setMediaItem(mediaItem)
+                exo.playWhenReady = true
+
+                exo.addListener(object : com.google.android.exoplayer2.Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        when (playbackState) {
+                            com.google.android.exoplayer2.Player.STATE_BUFFERING ->
+                                tvStatus.text = "Buffering • $currentStreamUrl"
+                            com.google.android.exoplayer2.Player.STATE_READY -> {
+                                tvStatus.text = "Live • $currentStreamUrl"
+                                btnPlayPause.text = "⏸ Pause"
+                            }
+                            else -> {}
+                        }
                     }
-                    true
-                }
-                prepareAsync()
+
+                    override fun onPlayerError(error: com.google.android.exoplayer2.PlaybackException) {
+                        if (fallbackIndex + 1 < fallbackUrls.size) {
+                            fallbackIndex++
+                            startPlayback()
+                        } else {
+                            tvStatus.text = "Error (${error.errorCodeName}) • Try VLC/MX"
+                        }
+                    }
+                })
+                exo.prepare()
             }
         } catch (e: Throwable) {
-            tvStatus.text = "Playback error: ${e.message}"
+            tvStatus.text = "Init error: ${e.message}"
         }
     }
+
 
     private fun openInExternalPlayer() {
         val urlToOpen = if (currentStreamUrl.isNotEmpty()) currentStreamUrl else "rtsp://$stbIp:554/live"
@@ -270,17 +298,13 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-        private fun releasePlayer() {
+            private fun releasePlayer() {
         try {
+            exoPlayer?.release()
+            exoPlayer = null
             mediaPlayer?.stop()
             mediaPlayer?.reset()
             mediaPlayer?.release()
             mediaPlayer = null
         } catch (_: Throwable) {}
     }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        releasePlayer()
-    }
-}
