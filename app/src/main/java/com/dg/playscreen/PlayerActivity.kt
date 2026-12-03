@@ -9,19 +9,17 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
+import com.google.android.exoplayer2.ExoPlayer
+import com.google.android.exoplayer2.MediaItem
+import com.google.android.exoplayer2.PlaybackException
+import com.google.android.exoplayer2.Player
+import com.google.android.exoplayer2.ui.StyledPlayerView
 
 class PlayerActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
-    private lateinit var playerView: PlayerView
+    private lateinit var playerView: StyledPlayerView
     private lateinit var tvChannelName: TextView
     private lateinit var tvStatus: TextView
     private lateinit var topControlBar: LinearLayout
@@ -32,7 +30,6 @@ class PlayerActivity : AppCompatActivity() {
     private var fallbackIndex = 0
     private var isLandscape = false
 
-    @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_player)
@@ -49,24 +46,23 @@ class PlayerActivity : AppCompatActivity() {
 
         tvChannelName.text = channelName
 
-        // Build list of candidate stream URLs for ALi & GX receivers
-        if (rawUrl.isNotEmpty() && !rawUrl.endsWith(":8000/")) {
+        if (rawUrl.isNotEmpty()) {
             fallbackUrls.add(rawUrl)
         }
         if (stbIp.isNotEmpty()) {
-            fallbackUrls.add("rtsp://$stbIp:554/live")
-            fallbackUrls.add("rtsp://$stbIp:554/$progId")
-            fallbackUrls.add("http://$stbIp:8000/")
-            fallbackUrls.add("http://$stbIp:8080/")
-            fallbackUrls.add("http://$stbIp:8001/")
-        }
-        if (fallbackUrls.isEmpty() && rawUrl.isNotEmpty()) {
-            fallbackUrls.add(rawUrl)
+            val candidates = listOf(
+                "rtsp://$stbIp:554/live",
+                "rtsp://$stbIp:554/$progId",
+                "http://$stbIp:8000/",
+                "http://$stbIp:8080/",
+                "http://$stbIp:8001/"
+            )
+            for (c in candidates) {
+                if (!fallbackUrls.contains(c)) fallbackUrls.add(c)
+            }
         }
 
-        findViewById<Button>(R.id.btnBackPlayer).setOnClickListener {
-            finish()
-        }
+        findViewById<Button>(R.id.btnBackPlayer).setOnClickListener { finish() }
 
         findViewById<Button>(R.id.btnRotateScreen).setOnClickListener {
             isLandscape = !isLandscape
@@ -77,11 +73,18 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
+        findViewById<Button>(R.id.btnNextPort).setOnClickListener {
+            if (fallbackUrls.isNotEmpty()) {
+                fallbackIndex = (fallbackIndex + 1) % fallbackUrls.size
+                initializePlayer()
+            }
+        }
+
         findViewById<Button>(R.id.btnExternalPlayer).setOnClickListener {
             openInExternalPlayer()
         }
 
-        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+        playerView.setControllerVisibilityListener(StyledPlayerView.ControllerVisibilityListener { visibility ->
             topControlBar.visibility = if (visibility == View.VISIBLE) View.VISIBLE else View.GONE
         })
 
@@ -95,37 +98,40 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         currentStreamUrl = fallbackUrls[fallbackIndex]
-        tvStatus.text = "Connecting: $currentStreamUrl"
+        tvStatus.text = "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
 
-        player?.release()
-        player = ExoPlayer.Builder(this).build().also { exo ->
-            playerView.player = exo
-            val mediaItem = MediaItem.fromUri(Uri.parse(currentStreamUrl))
-            exo.setMediaItem(mediaItem)
-            exo.playWhenReady = true
+        try {
+            player?.release()
+            player = ExoPlayer.Builder(this).build().also { exo ->
+                playerView.player = exo
+                val mediaItem = MediaItem.fromUri(Uri.parse(currentStreamUrl))
+                exo.setMediaItem(mediaItem)
+                exo.playWhenReady = true
 
-            exo.addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    when (playbackState) {
-                        Player.STATE_BUFFERING -> tvStatus.text = "Buffering stream..."
-                        Player.STATE_READY -> tvStatus.text = "Live • $currentStreamUrl"
-                        Player.STATE_ENDED -> tvStatus.text = "Stream ended"
-                        else -> {}
+                exo.addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        when (playbackState) {
+                            Player.STATE_BUFFERING -> tvStatus.text = "Buffering stream..."
+                            Player.STATE_READY -> tvStatus.text = "Live • $currentStreamUrl"
+                            Player.STATE_ENDED -> tvStatus.text = "Stream ended"
+                            else -> {}
+                        }
                     }
-                }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    if (fallbackIndex + 1 < fallbackUrls.size) {
-                        fallbackIndex++
-                        tvStatus.text = "Retrying next stream port (${fallbackIndex + 1}/${fallbackUrls.size})..."
-                        initializePlayer()
-                    } else {
-                        tvStatus.text = "Stream error: ${error.errorCodeName}. Try VLC / MX button."
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (fallbackIndex + 1 < fallbackUrls.size) {
+                            fallbackIndex++
+                            initializePlayer()
+                        } else {
+                            tvStatus.text = "Stream error (${error.errorCodeName}). Try VLC / MX."
+                        }
                     }
-                }
-            })
+                })
 
-            exo.prepare()
+                exo.prepare()
+            }
+        } catch (e: Throwable) {
+            tvStatus.text = "Player error: ${e.message}"
         }
     }
 
@@ -137,20 +143,21 @@ class PlayerActivity : AppCompatActivity() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(Intent.createChooser(intent, "Open Stream With (VLC / MX Player)"))
-        } catch (_: Exception) {
-            Toast.makeText(this, "No external video player (VLC / MX) installed", Toast.LENGTH_LONG).show()
+        } catch (_: Throwable) {
+            Toast.makeText(this, "No external player (VLC / MX) installed", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onStop() {
         super.onStop()
-        player?.pause()
+        try { player?.pause() } catch (_: Throwable) {}
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        player?.release()
-        player = null
+        try {
+            player?.release()
+            player = null
+        } catch (_: Throwable) {}
     }
 }
-
