@@ -230,7 +230,7 @@ class ChannelsActivity : AppCompatActivity() {
         }
 
                       // Standard ALi / G-MScreen & GX Remote Key Map (Verified)
-      bindRemoteKey(R.id.btnPower, 41)
+      bindRemoteKey(R.id.btnPower, 42)
       bindRemoteKey(R.id.btnMute, 23)
       bindRemoteKey(R.id.btnTvRadio, 22)
       bindRemoteKey(R.id.btnRecall, 27)
@@ -263,7 +263,7 @@ class ChannelsActivity : AppCompatActivity() {
       bindRemoteKey(R.id.btnMenu, 6)
       bindRemoteKey(R.id.btnExit, 7)
       bindRemoteKey(R.id.btnInfo, 11)
-      bindRemoteKey(R.id.btnPage, 42) // F1
+      bindRemoteKey(R.id.btnPage, 43) // F1
 
       // Navigation Arrows (Mapped to ALi 1=Up, 2=Down, 3=Left, 4=Right)
       bindRemoteKey(R.id.btnUp, 1)
@@ -689,24 +689,46 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-                private fun streamChannelToPhone(ch: DvbChannel) {
-        updateStatus("Starting safe stream: ${ch.rawIdent}...")
+                    private fun streamChannelToPhone(ch: DvbChannel) {
+        updateStatus("Starting stream: ${ch.rawIdent}...")
         scope.launch {
             try {
                 val tvStateVal = if (isRadioMode) 1 else 0
                 val progIndex = ch.index - 1
-                // Switch channel safely using verified Request 101 (No 1004/1002 reboot commands!)
-                sendRawXml("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}")
-                delay(500)
+                val out = outputStream
+                val inStr = inputStream
+                var streamUrl = ""
+                var rawReply = ""
+
+                if (out != null && inStr != null) {
+                    drainSocketBuffer(inStr)
+                    out.write(wrapGmScreenPacket("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"))
+                    out.flush()
+                    delay(400)
+                    drainSocketBuffer(inStr)
+
+                    // Safe Request 1003 to ask STB for the active stream URL
+                    out.write(wrapGmScreenPacket("{\"request\":\"1003\",\"ProgramId\":\"${ch.serviceId}\"}"))
+                    out.flush()
+                    delay(400)
+                    rawReply = readGmScreenResponse(inStr)
+
+                    val extractedUrl = Regex("((?:rtsp|http)://[^\"\\s,}\\]]+)", RegexOption.IGNORE_CASE)
+                        .find(rawReply)?.groupValues?.get(1)
+                    if (!extractedUrl.isNullOrEmpty()) {
+                        streamUrl = extractedUrl
+                    }
+                }
 
                 withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
                     adapter.notifyDataSetChanged()
-                    updateStatus("Streaming: ${ch.rawIdent}")
+                    updateStatus("Stream Reply: ${rawReply.take(55)}")
 
                     val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
                         putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
-                        putExtra("STREAM_URL", "rtsp://$currentIp:554/0")
+                        putExtra("STREAM_URL", streamUrl)
+                        putExtra("RAW_REPLY", rawReply)
                         putExtra("STB_IP", currentIp)
                         putExtra("PROGRAM_ID", ch.serviceId)
                     }
