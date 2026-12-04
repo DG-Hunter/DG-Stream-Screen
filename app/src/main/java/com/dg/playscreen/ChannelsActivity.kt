@@ -689,25 +689,43 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-                                   private fun streamChannelToPhone(ch: DvbChannel) {
-        updateStatus("Starting stream: ${ch.rawIdent}...")
+                                       private fun streamChannelToPhone(ch: DvbChannel) {
+        updateStatus("Starting G-MScreen stream: ${ch.rawIdent}...")
         scope.launch {
             try {
-                val tvStateVal = if (isRadioMode) 1 else 0
-                val progIndex = ch.index - 1
-                sendRawXml("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}")
-                delay(450)
+                val tvStateStr = if (isRadioMode) "1" else "0"
+                val out = outputStream
+                val inStr = inputStream
 
-                val cleanFreq = ch.freq.replace(Regex("[^0-9]"), "").ifEmpty { "11000" }
+                if (out != null && inStr != null) {
+                    drainSocketBuffer(inStr)
+                    // Step 1: Exact packet #65 from G-MScreen capture (Request 104)
+                    val req104 = "{\"ProgramId\":\"${ch.serviceId}\",\"request\":\"104\"}"
+                    out.write(wrapGmScreenPacket(req104))
+                    out.flush()
+                    delay(120)
+                    drainSocketBuffer(inStr)
+
+                    // Step 2: Exact packet #67 from G-MScreen capture (Request 1009)
+                    val req1009 = "{\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"TvState\":\"$tvStateStr\"}],\"request\":\"1009\"}"
+                    out.write(wrapGmScreenPacket(req1009))
+                    out.flush()
+                    delay(250)
+                    drainSocketBuffer(inStr)
+                }
+
+                // Step 3: Build exact ALi feng SETUP URL (alisatid is first 4 digits of ProgramId!)
+                val aliSatId = ch.serviceId.take(4).toIntOrNull()?.toString() ?: "1"
+                val cleanFreq = ch.freq.replace(Regex("[^0-9]"), "").ifEmpty { "11059" }
                 val cleanSr = ch.symRate.replace(Regex("[^0-9]"), "").ifEmpty { "27500" }
                 val cleanPol = if (ch.pol.startsWith("V", ignoreCase = true)) "v" else "h"
                 val msys = if (ch.dvbSystem.contains("2")) "dvbs2" else "dvbs"
-                val pidList = mutableListOf("0")
-                if (ch.vPid.isNotEmpty() && ch.vPid != "0") pidList.add(ch.vPid)
-                if (ch.aPid.isNotEmpty() && ch.aPid != "0") pidList.add(ch.aPid)
-                val pidsParam = pidList.joinToString(",")
+                val mtype = if (msys == "dvbs2") "8psk" else "qpsk"
+                val vPid = ch.vPid.ifEmpty { "512" }
+                val aPid = ch.aPid.ifEmpty { "4112" }
+                val pids = "$vPid,$aPid,8191,0,2048"
 
-                val satIpUrl = "rtsp://$currentIp:554/?freq=$cleanFreq&pol=$cleanPol&sr=$cleanSr&msys=$msys&pids=$pidsParam"
+                val aliRtspUrl = "rtsp://$currentIp:554/?alisatid=$aliSatId&freq=$cleanFreq&pol=$cleanPol&msys=$msys&mtype=$mtype&ro=0.35&plts=on&sr=$cleanSr&fec=3&camode=1&vpid=$vPid&apid=$aPid&ttxpid=8191&subtpid=0&pmt=2048&prognumber=1&pids=$pids"
 
                 withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
@@ -716,7 +734,7 @@ class ChannelsActivity : AppCompatActivity() {
 
                     val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
                         putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
-                        putExtra("STREAM_URL", satIpUrl)
+                        putExtra("STREAM_URL", aliRtspUrl)
                         putExtra("STB_IP", currentIp)
                         putExtra("PROGRAM_ID", ch.serviceId)
                     }
