@@ -227,63 +227,15 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
     private var urlsInitialized = false
 
-                    private fun startPlayback() {
+                        private fun startPlayback() {
         if (!isSurfaceReady || stbIp.isEmpty()) return
 
-        val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
-        tvStatus.text = "Finding ALi feng stream path..."
-
-        Thread {
-            val candidates = listOf(
-                "live.ts", "live.sd", "stream.ts", "stream.sd",
-                "0.ts", "0.sd", "1.ts", "tv.ts", "dvb.ts",
-                "$progId.ts", "$progId.sd", progId, "live", "0", ""
-            ).filter { it.isNotEmpty() || it == "" }.distinct()
-
-            var foundUrl = ""
-            val logReport = StringBuilder()
-
-            for (path in candidates) {
-                val testUrl = "rtsp://$stbIp:554/$path"
-                try {
-                    val sock = java.net.Socket()
-                    sock.connect(java.net.InetSocketAddress(stbIp, 554), 1200)
-                    sock.soTimeout = 1200
-                    val req = "DESCRIBE $testUrl RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: Lavf58.76.100\r\n\r\n"
-                    sock.getOutputStream().write(req.toByteArray())
-                    sock.getOutputStream().flush()
-
-                    val buf = ByteArray(1024)
-                    val len = sock.getInputStream().read(buf)
-                    sock.close()
-                    if (len > 0) {
-                        val resp = String(buf, 0, len)
-                        val firstLine = resp.lines().firstOrNull() ?: ""
-                        logReport.append("/$path -> $firstLine\n")
-                        if (resp.contains("200 OK")) {
-                            foundUrl = testUrl
-                            break
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-
-            runOnUiThread {
-                if (foundUrl.isNotEmpty()) {
-                    currentStreamUrl = foundUrl
-                    tvStatus.text = "Found: $foundUrl • Playing..."
-                    playRtspWithExo(foundUrl)
-                } else {
-                    tvStatus.text = "No 200 OK path matched."
-                    android.app.AlertDialog.Builder(this@PlayerActivity)
-                        .setTitle("ALi feng DESCRIBE Results")
-                        .setMessage(logReport.toString())
-                        .setPositiveButton("OK", null)
-                        .show()
-                }
-            }
-        }.start()
+        val streamUrl = intent.getStringExtra("STREAM_URL") ?: "rtsp://$stbIp:554/live.ts"
+        currentStreamUrl = streamUrl
+        tvStatus.text = "Connecting • $streamUrl"
+        playRtspWithExo(streamUrl)
     }
+
 
     private fun playRtspWithExo(url: String) {
         try {
