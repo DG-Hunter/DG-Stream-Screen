@@ -227,56 +227,41 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
     private var urlsInitialized = false
 
-        private fun startPlayback() {
+            private fun startPlayback() {
         if (!isSurfaceReady) return
 
-        val rawUrl = intent.getStringExtra("STREAM_URL") ?: ""
-        val rawReply = intent.getStringExtra("RAW_REPLY") ?: ""
         val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
-        if (rawReply.isNotEmpty() && !urlsInitialized) {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("STB Stream Scan")
-                .setMessage(rawReply)
-                .setPositiveButton("OK", null)
-                .show()
-        }
 
         if (!urlsInitialized) {
             urlsInitialized = true
             fallbackUrls.clear()
-            if (rawUrl.isNotEmpty()) {
-                fallbackUrls.add(rawUrl)
-            }
             if (stbIp.isNotEmpty()) {
+                fallbackUrls.add("rtsp://$stbIp:554/0")
+                fallbackUrls.add("rtsp://$stbIp:554/live")
+                fallbackUrls.add("rtsp://$stbIp:554/1")
+                fallbackUrls.add("rtsp://$stbIp:554/stream0")
                 if (progId.isNotEmpty()) {
-                    fallbackUrls.add("http://$stbIp:8000/$progId")
+                    fallbackUrls.add("rtsp://$stbIp:554/$progId")
                 }
-                fallbackUrls.add("http://$stbIp:8000/stream.ts")
-                fallbackUrls.add("http://$stbIp:8000/")
+                fallbackUrls.add("rtsp://$stbIp:554/")
             }
         }
 
         if (fallbackUrls.isEmpty()) return
 
         currentStreamUrl = fallbackUrls[fallbackIndex]
-        tvStatus.text = if (rawReply.isNotEmpty()) {
-            "STB: ${rawReply.take(55)} | $currentStreamUrl"
-        } else {
-            "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
-        }
+        tvStatus.text = "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
 
         try {
             releasePlayer()
-            val httpFactory = com.google.android.exoplayer2.upstream.DefaultHttpDataSource.Factory()
-                .setUserAgent("Lavf/58.76.100")
-                .setAllowCrossProtocolRedirects(true)
-
-            exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this)
-                .setMediaSourceFactory(com.google.android.exoplayer2.source.DefaultMediaSourceFactory(httpFactory))
-                .build().also { exo ->
+            exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this).build().also { exo ->
                 exo.setVideoSurfaceView(surfaceView)
                 val mediaItem = com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(currentStreamUrl))
-                exo.setMediaItem(mediaItem)
+                val rtspSource = com.google.android.exoplayer2.source.rtsp.RtspMediaSource.Factory()
+                    .setForceUseRtpTcp(true)
+                    .setTimeoutMs(8000)
+                    .createMediaSource(mediaItem)
+                exo.setMediaSource(rtspSource)
                 exo.playWhenReady = true
 
                 exo.addListener(object : com.google.android.exoplayer2.Player.Listener {
@@ -297,7 +282,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
                             fallbackIndex++
                             startPlayback()
                         } else {
-                            tvStatus.text = "Error (${error.errorCodeName}) • Try VLC/MX"
+                            tvStatus.text = "RTSP Error (${error.errorCodeName}) • Try VLC/MX"
                         }
                     }
                 })
@@ -307,6 +292,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             tvStatus.text = "Init error: ${e.message}"
         }
     }
+
 
         private fun openInExternalPlayer() {
         releasePlayer()
