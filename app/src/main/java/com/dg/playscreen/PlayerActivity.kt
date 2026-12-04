@@ -227,45 +227,91 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
     private var urlsInitialized = false
 
-                private fun startPlayback() {
+                    private fun startPlayback() {
         if (!isSurfaceReady || stbIp.isEmpty()) return
 
-        tvStatus.text = "Probing RTSP 554 protocol on $stbIp..."
+        val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
+        tvStatus.text = "Finding ALi feng stream path..."
 
         Thread {
-            val report = StringBuilder()
-            try {
-                // Query RTSP Server directly on port 554
-                val sock = java.net.Socket()
-                sock.connect(java.net.InetSocketAddress(stbIp, 554), 2500)
-                sock.soTimeout = 2500
-                val out = sock.getOutputStream()
-                val req = "OPTIONS rtsp://$stbIp:554/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: Lavf58.76.100\r\n\r\n" +
-                          "DESCRIBE rtsp://$stbIp:554/ RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\nUser-Agent: Lavf58.76.100\r\n\r\n"
-                out.write(req.toByteArray())
-                out.flush()
+            val candidates = listOf(
+                "live.ts", "live.sd", "stream.ts", "stream.sd",
+                "0.ts", "0.sd", "1.ts", "tv.ts", "dvb.ts",
+                "$progId.ts", "$progId.sd", progId, "live", "0", ""
+            ).filter { it.isNotEmpty() || it == "" }.distinct()
 
-                val buf = ByteArray(2048)
-                val len = sock.getInputStream().read(buf)
-                if (len > 0) {
-                    report.append("RTSP 554 Reply:\n").append(String(buf, 0, len))
-                } else {
-                    report.append("RTSP 554: Connected, 0 bytes returned.")
-                }
-                sock.close()
-            } catch (e: Exception) {
-                report.append("RTSP 554 Error: ${e.message}")
+            var foundUrl = ""
+            val logReport = StringBuilder()
+
+            for (path in candidates) {
+                val testUrl = "rtsp://$stbIp:554/$path"
+                try {
+                    val sock = java.net.Socket()
+                    sock.connect(java.net.InetSocketAddress(stbIp, 554), 1200)
+                    sock.soTimeout = 1200
+                    val req = "DESCRIBE $testUrl RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: Lavf58.76.100\r\n\r\n"
+                    sock.getOutputStream().write(req.toByteArray())
+                    sock.getOutputStream().flush()
+
+                    val buf = ByteArray(1024)
+                    val len = sock.getInputStream().read(buf)
+                    sock.close()
+                    if (len > 0) {
+                        val resp = String(buf, 0, len)
+                        val firstLine = resp.lines().firstOrNull() ?: ""
+                        logReport.append("/$path -> $firstLine\n")
+                        if (resp.contains("200 OK")) {
+                            foundUrl = testUrl
+                            break
+                        }
+                    }
+                } catch (_: Exception) {}
             }
 
             runOnUiThread {
-                tvStatus.text = "Probe complete. See dialog."
-                android.app.AlertDialog.Builder(this@PlayerActivity)
-                    .setTitle("Exact RTSP 554 Server Response")
-                    .setMessage(report.toString())
-                    .setPositiveButton("OK", null)
-                    .show()
+                if (foundUrl.isNotEmpty()) {
+                    currentStreamUrl = foundUrl
+                    tvStatus.text = "Found: $foundUrl • Playing..."
+                    playRtspWithExo(foundUrl)
+                } else {
+                    tvStatus.text = "No 200 OK path matched."
+                    android.app.AlertDialog.Builder(this@PlayerActivity)
+                        .setTitle("ALi feng DESCRIBE Results")
+                        .setMessage(logReport.toString())
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
             }
         }.start()
+    }
+
+    private fun playRtspWithExo(url: String) {
+        try {
+            releasePlayer()
+            exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this).build().also { exo ->
+                exo.setVideoSurfaceView(surfaceView)
+                val mediaItem = com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(url))
+                val rtspSource = com.google.android.exoplayer2.source.rtsp.RtspMediaSource.Factory()
+                    .setForceUseRtpTcp(true)
+                    .createMediaSource(mediaItem)
+                exo.setMediaSource(rtspSource)
+                exo.playWhenReady = true
+                exo.addListener(object : com.google.android.exoplayer2.Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == com.google.android.exoplayer2.Player.STATE_READY) {
+                            tvStatus.text = "Live • $url"
+                            btnPlayPause.text = "⏸ Pause"
+                        }
+                    }
+                    override fun onPlayerError(error: com.google.android.exoplayer2.PlaybackException) {
+                        tvStatus.text = "Play error (${error.errorCodeName}) • Try VLC/MX"
+                    }
+                })
+                exo.prepare()
+            }
+        } catch (e: Throwable) {
+            tvStatus.text = "Exo error: ${e.message}"
+        }
     }
 
         private fun openInExternalPlayer() {
