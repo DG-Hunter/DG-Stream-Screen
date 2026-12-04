@@ -227,72 +227,46 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
     private var urlsInitialized = false
 
-            private fun startPlayback() {
-        if (!isSurfaceReady) return
+                private fun startPlayback() {
+        if (!isSurfaceReady || stbIp.isEmpty()) return
 
-        val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
+        tvStatus.text = "Probing RTSP 554 protocol on $stbIp..."
 
-        if (!urlsInitialized) {
-            urlsInitialized = true
-            fallbackUrls.clear()
-            if (stbIp.isNotEmpty()) {
-                fallbackUrls.add("rtsp://$stbIp:554/0")
-                fallbackUrls.add("rtsp://$stbIp:554/live")
-                fallbackUrls.add("rtsp://$stbIp:554/1")
-                fallbackUrls.add("rtsp://$stbIp:554/stream0")
-                if (progId.isNotEmpty()) {
-                    fallbackUrls.add("rtsp://$stbIp:554/$progId")
+        Thread {
+            val report = StringBuilder()
+            try {
+                // Query RTSP Server directly on port 554
+                val sock = java.net.Socket()
+                sock.connect(java.net.InetSocketAddress(stbIp, 554), 2500)
+                sock.soTimeout = 2500
+                val out = sock.getOutputStream()
+                val req = "OPTIONS rtsp://$stbIp:554/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: Lavf58.76.100\r\n\r\n" +
+                          "DESCRIBE rtsp://$stbIp:554/ RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\nUser-Agent: Lavf58.76.100\r\n\r\n"
+                out.write(req.toByteArray())
+                out.flush()
+
+                val buf = ByteArray(2048)
+                val len = sock.getInputStream().read(buf)
+                if (len > 0) {
+                    report.append("RTSP 554 Reply:\n").append(String(buf, 0, len))
+                } else {
+                    report.append("RTSP 554: Connected, 0 bytes returned.")
                 }
-                fallbackUrls.add("rtsp://$stbIp:554/")
+                sock.close()
+            } catch (e: Exception) {
+                report.append("RTSP 554 Error: ${e.message}")
             }
-        }
 
-        if (fallbackUrls.isEmpty()) return
-
-        currentStreamUrl = fallbackUrls[fallbackIndex]
-        tvStatus.text = "Connecting (${fallbackIndex + 1}/${fallbackUrls.size}): $currentStreamUrl"
-
-        try {
-            releasePlayer()
-            exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this).build().also { exo ->
-                exo.setVideoSurfaceView(surfaceView)
-                val mediaItem = com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(currentStreamUrl))
-                val rtspSource = com.google.android.exoplayer2.source.rtsp.RtspMediaSource.Factory()
-                    .setForceUseRtpTcp(true)
-                    .setTimeoutMs(8000)
-                    .createMediaSource(mediaItem)
-                exo.setMediaSource(rtspSource)
-                exo.playWhenReady = true
-
-                exo.addListener(object : com.google.android.exoplayer2.Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        when (playbackState) {
-                            com.google.android.exoplayer2.Player.STATE_BUFFERING ->
-                                tvStatus.text = "Buffering • $currentStreamUrl"
-                            com.google.android.exoplayer2.Player.STATE_READY -> {
-                                tvStatus.text = "Live • $currentStreamUrl"
-                                btnPlayPause.text = "⏸ Pause"
-                            }
-                            else -> {}
-                        }
-                    }
-
-                    override fun onPlayerError(error: com.google.android.exoplayer2.PlaybackException) {
-                        if (fallbackIndex + 1 < fallbackUrls.size) {
-                            fallbackIndex++
-                            startPlayback()
-                        } else {
-                            tvStatus.text = "RTSP Error (${error.errorCodeName}) • Try VLC/MX"
-                        }
-                    }
-                })
-                exo.prepare()
+            runOnUiThread {
+                tvStatus.text = "Probe complete. See dialog."
+                android.app.AlertDialog.Builder(this@PlayerActivity)
+                    .setTitle("Exact RTSP 554 Server Response")
+                    .setMessage(report.toString())
+                    .setPositiveButton("OK", null)
+                    .show()
             }
-        } catch (e: Throwable) {
-            tvStatus.text = "Init error: ${e.message}"
-        }
+        }.start()
     }
-
 
         private fun openInExternalPlayer() {
         releasePlayer()
