@@ -307,7 +307,7 @@ class ChannelsActivity : AppCompatActivity() {
       bindRemoteKey(R.id.btnChDown, 2)
 
 
-        connectAndFetchChannels(port)
+        connectAndFetchChannels(currentPort)
     }
 
     private fun bindRemoteKey(buttonId: Int, keyCode: Int) {
