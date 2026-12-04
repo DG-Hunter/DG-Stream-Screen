@@ -689,7 +689,7 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-                           private fun streamChannelToPhone(ch: DvbChannel) {
+                               private fun streamChannelToPhone(ch: DvbChannel) {
         updateStatus("Activating & scanning STB stream: ${ch.rawIdent}...")
         scope.launch {
             try {
