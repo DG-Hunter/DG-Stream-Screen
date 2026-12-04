@@ -689,70 +689,34 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-                               private fun streamChannelToPhone(ch: DvbChannel) {
-        updateStatus("Activating & scanning STB stream: ${ch.rawIdent}...")
+                                   private fun streamChannelToPhone(ch: DvbChannel) {
+        updateStatus("Starting stream: ${ch.rawIdent}...")
         scope.launch {
             try {
                 val tvStateVal = if (isRadioMode) 1 else 0
                 val progIndex = ch.index - 1
-                val out = outputStream
-                val inStr = inputStream
-                var streamUrl = "http://$currentIp:8000/"
-                var rawReply = ""
+                sendRawXml("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}")
+                delay(450)
 
-                if (out != null && inStr != null) {
-                    drainSocketBuffer(inStr)
-                    // 1. Switch channel on STB
-                    out.write(wrapGmScreenPacket("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"))
-                    out.flush()
-                    delay(350)
-                    drainSocketBuffer(inStr)
+                val cleanFreq = ch.freq.replace(Regex("[^0-9]"), "").ifEmpty { "11000" }
+                val cleanSr = ch.symRate.replace(Regex("[^0-9]"), "").ifEmpty { "27500" }
+                val cleanPol = if (ch.pol.startsWith("V", ignoreCase = true)) "v" else "h"
+                val msys = if (ch.dvbSystem.contains("2")) "dvbs2" else "dvbs"
+                val pidList = mutableListOf("0")
+                if (ch.vPid.isNotEmpty() && ch.vPid != "0") pidList.add(ch.vPid)
+                if (ch.aPid.isNotEmpty() && ch.aPid != "0") pidList.add(ch.aPid)
+                val pidsParam = pidList.joinToString(",")
 
-                    // 2. Try ALi G-MScreen Stream Start requests (102, 106, 1006)
-                    val streamCmds = listOf(
-                        "{\"request\":\"102\",\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}",
-                        "{\"request\":\"106\",\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\"}",
-                        "{\"request\":\"1006\",\"TvState\":$tvStateVal,\"ProgramId\":\"${ch.serviceId}\"}"
-                    )
-                    for (cmd in streamCmds) {
-                        out.write(wrapGmScreenPacket(cmd))
-                        out.flush()
-                        delay(300)
-                        val r = readGmScreenResponse(inStr).replace("\\/", "/")
-                        if (r.isNotEmpty()) {
-                            rawReply = r
-                            val extractedUrl = Regex("((?:http|rtsp)://[^\"\\s,}\\]]+)", RegexOption.IGNORE_CASE)
-                                .find(r)?.groupValues?.get(1)
-                            if (!extractedUrl.isNullOrEmpty()) {
-                                streamUrl = extractedUrl
-                                break
-                            }
-                        }
-                    }
-                }
-
-                // 3. Scan which streaming ports are actually OPEN on the STB right now
-                val portsToCheck = listOf(8000, 8080, 554, 80, 8001, 8888, 9000, 1935)
-                val openPorts = mutableListOf<Int>()
-                for (port in portsToCheck) {
-                    try {
-                        val s = java.net.Socket()
-                        s.connect(java.net.InetSocketAddress(currentIp, port), 180)
-                        s.close()
-                        openPorts.add(port)
-                    } catch (_: Exception) {}
-                }
-
-                val debugInfo = "Ports:${openPorts.joinToString(",")} | Reply:${rawReply.take(45)}"
+                val satIpUrl = "rtsp://$currentIp:554/?freq=$cleanFreq&pol=$cleanPol&sr=$cleanSr&msys=$msys&pids=$pidsParam"
 
                 withContext(Dispatchers.Main) {
                     adapter.activeProgramId = ch.serviceId
                     adapter.notifyDataSetChanged()
+                    updateStatus("Streaming: ${ch.rawIdent}")
 
                     val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
                         putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
-                        putExtra("STREAM_URL", streamUrl)
-                        putExtra("RAW_REPLY", debugInfo)
+                        putExtra("STREAM_URL", satIpUrl)
                         putExtra("STB_IP", currentIp)
                         putExtra("PROGRAM_ID", ch.serviceId)
                     }
