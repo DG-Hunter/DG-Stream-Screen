@@ -237,32 +237,72 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     }
 
 
-    private fun playRtspWithExo(url: String) {
+        private fun playRtspWithExo(url: String) {
+        tvStatus.text = "RTSP SETUP • $url"
+        Thread {
+            try {
+                // Send exact SETUP + PLAY handshake just like G-MScreen
+                val rtspSock = java.net.Socket()
+                rtspSock.connect(java.net.InetSocketAddress(stbIp, 554), 3000)
+                rtspSock.soTimeout = 3000
+                val out = rtspSock.getOutputStream()
+                val inStr = rtspSock.getInputStream()
+
+                val setupReq = "SETUP $url RTSP/1.0\r\nCSeq: 0\r\nTransport: RTP/AVP;unicast;client_port=10022-10023\r\nUser-Agent: RTSPClientLib/Java\r\n\r\n"
+                out.write(setupReq.toByteArray())
+                out.flush()
+
+                val buf = ByteArray(2048)
+                val len = inStr.read(buf)
+                val setupResp = if (len > 0) String(buf, 0, len) else ""
+
+                val sessionId = Regex("Session:\\s*([^;\\r\\n]+)").find(setupResp)?.groupValues?.get(1)?.trim() ?: ""
+                if (sessionId.isNotEmpty()) {
+                    val playReq = "PLAY $url RTSP/1.0\r\nCSeq: 1\r\nSession: $sessionId\r\nRange: npt=0.000-\r\nUser-Agent: RTSPClientLib/Java\r\n\r\n"
+                    out.write(playReq.toByteArray())
+                    out.flush()
+                    val playLen = inStr.read(buf)
+
+                    runOnUiThread {
+                        tvStatus.text = "ALi feng Active (Session: $sessionId) • Starting Video..."
+                        startUdpExoPlayer()
+                    }
+                } else {
+                    runOnUiThread {
+                        tvStatus.text = "SETUP Reply: ${setupResp.lines().firstOrNull() ?: "Empty"}"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    tvStatus.text = "RTSP Handshake Error: ${e.message}"
+                }
+            }
+        }.start()
+    }
+
+    private fun startUdpExoPlayer() {
         try {
             releasePlayer()
             exoPlayer = com.google.android.exoplayer2.ExoPlayer.Builder(this).build().also { exo ->
                 exo.setVideoSurfaceView(surfaceView)
-                val mediaItem = com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(url))
-                val rtspSource = com.google.android.exoplayer2.source.rtsp.RtspMediaSource.Factory()
-                    .setForceUseRtpTcp(true)
-                    .createMediaSource(mediaItem)
-                exo.setMediaSource(rtspSource)
+                val mediaItem = com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse("udp://@0.0.0.0:10022"))
+                exo.setMediaItem(mediaItem)
                 exo.playWhenReady = true
                 exo.addListener(object : com.google.android.exoplayer2.Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == com.google.android.exoplayer2.Player.STATE_READY) {
-                            tvStatus.text = "Live • $url"
+                            tvStatus.text = "Live • $currentStreamUrl"
                             btnPlayPause.text = "⏸ Pause"
                         }
                     }
                     override fun onPlayerError(error: com.google.android.exoplayer2.PlaybackException) {
-                        tvStatus.text = "Play error (${error.errorCodeName}) • Try VLC/MX"
+                        tvStatus.text = "UDP Video: ${error.errorCodeName} • Try VLC/MX"
                     }
                 })
                 exo.prepare()
             }
         } catch (e: Throwable) {
-            tvStatus.text = "Exo error: ${e.message}"
+            tvStatus.text = "Player Error: ${e.message}"
         }
     }
 
