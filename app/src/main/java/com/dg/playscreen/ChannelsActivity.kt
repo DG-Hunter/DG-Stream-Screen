@@ -106,7 +106,9 @@ class ChannelsActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var rvChannels: RecyclerView
     private lateinit var etSearch: EditText
-    private lateinit var btnToggleTvRadio: Button
+        private lateinit var btnRefreshSync: Button
+    private lateinit var btnModeTv: Button
+    private lateinit var btnModeRadio: Button
     private lateinit var btnSelectSatFilter: Button
 
     private lateinit var btnTabChannels: Button
@@ -131,13 +133,17 @@ class ChannelsActivity : AppCompatActivity() {
     private var tcpSocket: Socket? = null
     private var outputStream: OutputStream? = null
     private var inputStream: InputStream? = null
+    private val socketLock = Any()
 
-    private val allChannels = mutableListOf<DvbChannel>()
+    private val tvChannels = mutableListOf<DvbChannel>()
+    private val radioChannels = mutableListOf<DvbChannel>()
     private val filteredChannels = mutableListOf<DvbChannel>()
     private val discoveredSatellites = mutableListOf<String>()
     private var selectedSatFilter: String = "ALL"
     private var isRadioMode: Boolean = false
     private var currentIp: String = ""
+    private var currentPort: Int = 20000
+    private var cachedDeviceName: String = "GN-2500HD HYBRID"
     private lateinit var adapter: ChannelAdapter
     private var monitorJob: Job? = null
 
@@ -148,13 +154,15 @@ class ChannelsActivity : AppCompatActivity() {
         val ip = intent.getStringExtra("IP") ?: ""
         if (ip.isEmpty()) { finish(); return }
         currentIp = ip.split(":")[0]
-        val port = ip.split(":").getOrNull(1)?.toIntOrNull() ?: 20000
+        currentPort = ip.split(":").getOrNull(1)?.toIntOrNull() ?: 20000
 
         tvTitle = findViewById(R.id.tvTitle)
         tvStatus = findViewById(R.id.tvStatus)
+        btnRefreshSync = findViewById(R.id.btnRefreshSync)
         rvChannels = findViewById(R.id.rvChannels)
         etSearch = findViewById(R.id.etSearchChannel)
-        btnToggleTvRadio = findViewById(R.id.btnToggleTvRadio)
+        btnModeTv = findViewById(R.id.btnModeTv)
+        btnModeRadio = findViewById(R.id.btnModeRadio)
         btnSelectSatFilter = findViewById(R.id.btnSelectSatFilter)
 
         btnTabChannels = findViewById(R.id.btnTabChannels)
@@ -174,13 +182,17 @@ class ChannelsActivity : AppCompatActivity() {
 
         try { toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (_: Throwable) {}
 
-                adapter = ChannelAdapter(
+        adapter = ChannelAdapter(
             filteredChannels,
             onDoubleClickPlay = { ch -> switchChannelOnStb(ch) },
             onOptionsClick = { ch -> showPlayerDialog(ch) }
         )
         rvChannels.layoutManager = LinearLayoutManager(this)
         rvChannels.adapter = adapter
+
+        loadCachedData()
+        updateModeButtons()
+        applyChannelFilters("")
 
         fun selectTab(tab: Int) {
             layoutChannelsTab.visibility = if (tab == 0) View.VISIBLE else View.GONE
@@ -189,28 +201,44 @@ class ChannelsActivity : AppCompatActivity() {
             btnTabChannels.setBackgroundColor(if (tab == 0) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
             btnTabRemote.setBackgroundColor(if (tab == 1) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
             btnTabSatFinder.setBackgroundColor(if (tab == 2) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
-            if (tab == 2) startSatfinderPolling()
+            if (tab == 2) startSatfinderPolling() else monitorJob?.cancel()
         }
 
         btnTabChannels.setOnClickListener { selectTab(0) }
         btnTabRemote.setOnClickListener { selectTab(1) }
         btnTabSatFinder.setOnClickListener { selectTab(2) }
 
-        btnToggleTvRadio.setOnClickListener {
-            isRadioMode = !isRadioMode
-            btnToggleTvRadio.text = if (isRadioMode) "RADIO" else "TV"
-            btnToggleTvRadio.setBackgroundColor(if (isRadioMode) 0xFFD97706.toInt() else 0xFF0284C7.toInt())
-            connectAndFetchChannels(port)
+        btnModeTv.setOnClickListener {
+            if (isRadioMode) {
+                isRadioMode = false
+                updateModeButtons()
+                applyChannelFilters(etSearch.text.toString())
+            }
+        }
+
+        btnModeRadio.setOnClickListener {
+            if (!isRadioMode) {
+                isRadioMode = true
+                updateModeButtons()
+                applyChannelFilters(etSearch.text.toString())
+                if (radioChannels.isEmpty()) connectAndFetchChannels(currentPort)
+            }
+        }
+
+        btnRefreshSync.setOnClickListener {
+            tvChannels.clear()
+            radioChannels.clear()
+            connectAndFetchChannels(currentPort)
         }
 
         btnSelectSatFilter.setOnClickListener {
             val options = mutableListOf("Toutes les chaînes (All)")
             options.addAll(discoveredSatellites)
             AlertDialog.Builder(this)
-                .setTitle("Sélectionner un Satellite")
+                .setTitle("Sélectionner un Satellite (${discoveredSatellites.size})")
                 .setItems(options.toTypedArray()) { _, which ->
                     selectedSatFilter = if (which == 0) "ALL" else options[which]
-                    btnSelectSatFilter.text = "$selectedSatFilter ▾"
+                    btnSelectSatFilter.text = if (which == 0) "Toutes les chaînes ▾" else "$selectedSatFilter ▾"
                     applyChannelFilters(etSearch.text.toString())
                 }
                 .show()
@@ -288,182 +316,229 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
+        override fun onResume() {
+        super.onResume()
+        scope.launch { ensureSocketConnected() }
+    }
+
+    private fun updateModeButtons() {
+        btnModeTv.setBackgroundColor(if (!isRadioMode) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
+        btnModeTv.setTextColor(if (!isRadioMode) 0xFFFFFFFF.toInt() else 0xFF94A3B8.toInt())
+        btnModeRadio.setBackgroundColor(if (isRadioMode) 0xFFD97706.toInt() else 0xFF1E293B.toInt())
+        btnModeRadio.setTextColor(if (isRadioMode) 0xFFFFFFFF.toInt() else 0xFF94A3B8.toInt())
+    }
+
+    private fun updateCleanCounter() {
+        tvTitle.text = cachedDeviceName
+        tvStatus.text = "${tvChannels.size} TV • ${radioChannels.size} Radio • ${discoveredSatellites.size} Sats"
+    }
+
     private fun applyChannelFilters(query: String) {
         val q = query.lowercase().trim()
+        val sourceList = if (isRadioMode) radioChannels else tvChannels
         filteredChannels.clear()
-        filteredChannels.addAll(allChannels.filter { ch ->
-            val matchesSat = when (selectedSatFilter) {
-                "ALL" -> true
-                else -> ch.satName == selectedSatFilter
-            }
+        filteredChannels.addAll(sourceList.filter { ch ->
+            val matchesSat = if (isRadioMode || selectedSatFilter == "ALL") true else ch.satName == selectedSatFilter
             val matchesText = q.isEmpty() || ch.rawIdent.lowercase().contains(q) || ch.satName.lowercase().contains(q)
             matchesSat && matchesText
         })
         adapter.notifyDataSetChanged()
+        updateCleanCounter()
     }
 
-
-        private fun connectAndFetchChannels(port: Int) {
-        updateStatus("Connecting to $currentIp:$port...")
-        scope.launch {
+    private fun ensureSocketConnected(): Boolean {
+        synchronized(socketLock) {
             try {
+                if (tcpSocket != null && tcpSocket!!.isConnected && !tcpSocket!!.isClosed) return true
+            } catch (_: Exception) {}
+            return try {
                 tcpSocket?.close()
-                val s = Socket(); s.connect(InetSocketAddress(currentIp, port), 5000); s.soTimeout = 5000
-                tcpSocket = s; outputStream = s.getOutputStream(); inputStream = s.getInputStream()
-                val out = outputStream!!; val inStr = inputStream!!
+                val s = Socket()
+                s.connect(InetSocketAddress(currentIp, currentPort), 4000)
+                s.soTimeout = 4500
+                tcpSocket = s
+                outputStream = s.getOutputStream()
+                inputStream = s.getInputStream()
+                outputStream!!.write(wrapGmScreenPacket("{\"request\":\"998\",\"ClientType\":\"0\",\"MobileType\":\"Android\",\"AppVersion\":\"1.0\"}"))
+                outputStream!!.flush()
+                Thread.sleep(250)
+                drainSocketBuffer(inputStream!!)
+                true
+            } catch (_: Exception) {
+                tcpSocket = null; outputStream = null; inputStream = null; false
+            }
+        }
+    }
 
-                out.write(wrapGmScreenPacket("{\"request\":\"998\",\"ClientType\":\"0\",\"MobileType\":\"Android\",\"AppVersion\":\"1.0\"}"))
-                out.flush(); delay(300); drainSocketBuffer(inStr)
+    private fun connectAndFetchChannels(port: Int) {
+        currentPort = port
+        scope.launch {
+            if (!ensureSocketConnected()) {
+                withContext(Dispatchers.Main) { updateCleanCounter() }
+                return@launch
+            }
+            try {
+                val out = outputStream ?: return@launch
+                val inStr = inputStream ?: return@launch
 
+                drainSocketBuffer(inStr)
                 out.write(wrapGmScreenPacket("{\"request\":\"15\"}")); out.flush()
-                val handshakeReply = readGmScreenResponse(inStr); drainSocketBuffer(inStr)
-                val deviceName = Regex("\"ProductName\"\\s*:\\s*\"([^\"]+)\"").find(handshakeReply)?.groupValues?.get(1) ?: "ALi STB"
-                withContext(Dispatchers.Main) { tvTitle.text = deviceName }
+                delay(200)
+                val handshakeReply = readGmScreenResponse(inStr)
+                val deviceName = Regex("\"(?:ProductName|ModelName|STBName|DeviceName)\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                    .find(handshakeReply)?.groupValues?.get(1)
+                if (!deviceName.isNullOrEmpty()) {
+                    cachedDeviceName = deviceName
+                    withContext(Dispatchers.Main) { tvTitle.text = cachedDeviceName }
+                }
+
+                if (tvChannels.isNotEmpty() && discoveredSatellites.isNotEmpty() && radioChannels.isNotEmpty()) {
+                    withContext(Dispatchers.Main) { updateCleanCounter() }
+                    return@launch
+                }
 
                 val satMap = linkedMapOf<String, String>()
                 val uniqueSatList = mutableListOf<String>()
-                out.write(wrapGmScreenPacket("{\"request\":\"22\",\"FromIndex\":0,\"ToIndex\":250}"))
-                out.flush()
-                delay(800)
-                val satReply = readGmScreenResponse(inStr)
+                var satReply = ""
+                for (satCmd in listOf("{\"request\":\"22\",\"FromIndex\":0,\"ToIndex\":250}", "{\"request\":\"2\"}", "{\"request\":\"4\"}")) {
+                    drainSocketBuffer(inStr)
+                    out.write(wrapGmScreenPacket(satCmd)); out.flush(); delay(500)
+                    val r = readGmScreenResponse(inStr)
+                    if (r.contains("SatName", ignoreCase = true)) { satReply = r; break }
+                }
                 drainSocketBuffer(inStr)
 
-                fun formatSatDisplayName(rawName: String, angleRaw: String, cleanIdx: String): String {
-                    val angleVal = angleRaw.toIntOrNull()
-                    val angleStr = if (angleVal != null && angleVal != 0) {
-                        val deg = Math.abs(angleVal) / 10.0
-                        val dir = if (angleVal > 0) "E" else "W"
-                        " (${deg}$dir)"
-                    } else if (angleRaw.isNotEmpty() && angleRaw != "0") {
-                        " ($angleRaw)"
-                    } else {
-                        ""
-                    }
-                    var display = "$rawName$angleStr"
-                    // إذا بقي الاسم متطابقاً 100% حتى مع الدرجة، نضيف رقم القمر للتمييز
-                    if (uniqueSatList.contains(display)) {
-                        display = "$display #$cleanIdx"
-                    }
-                    return display
-                }
-
                 try {
-                    val startArr = satReply.indexOf('[')
-                    val endArr = satReply.lastIndexOf(']')
+                    val startArr = satReply.indexOf('['); val endArr = satReply.lastIndexOf(']')
                     if (startArr != -1 && endArr > startArr) {
                         val jsonArr = org.json.JSONArray(satReply.substring(startArr, endArr + 1))
                         for (i in 0 until jsonArr.length()) {
                             val obj = jsonArr.getJSONObject(i)
-                            val rawIdx = obj.optString("SatIndex", i.toString()).trim()
+                            val rawIdx = obj.optString("SatIndex", obj.optString("SatId", i.toString())).trim()
                             val cleanIdx = (rawIdx.toIntOrNull() ?: i).toString()
                             val sName = obj.optString("SatName", "").trim()
                             val sAngle = obj.optString("SatAngle", obj.optString("Angle", "")).trim()
                             if (sName.isNotEmpty() && !satMap.containsKey(cleanIdx)) {
-                                val fullDisplayName = formatSatDisplayName(sName, sAngle, cleanIdx)
-                                satMap[cleanIdx] = fullDisplayName
-                                satMap[rawIdx] = fullDisplayName
-                                uniqueSatList.add(fullDisplayName)
+                                val angleVal = sAngle.toIntOrNull()
+                                val angleStr = if (angleVal != null && angleVal != 0) " (${Math.abs(angleVal) / 10.0}${if (angleVal > 0) "E" else "W"})" else ""
+                                var display = "$sName$angleStr"
+                                if (uniqueSatList.contains(display)) display = "$display #$cleanIdx"
+                                satMap[cleanIdx] = display; satMap[rawIdx] = display; uniqueSatList.add(display)
                             }
                         }
                     }
                 } catch (_: Exception) {}
 
-                val satRegex = Regex("\\{[^{}]*\"SatName\"[^{}]*\\}")
-                for (m in satRegex.findAll(satReply)) {
-                    val sObj = m.value
-                    val rawIdx = Regex("\"SatIndex\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
-                    val cleanIdx = (rawIdx.toIntOrNull() ?: continue).toString()
-                    val sName = Regex("\"SatName\"\\s*:\\s*\"([^\"]+)\"").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
-                    val sAngle = Regex("\"(?:SatAngle|Angle)\"\\s*:\\s*\"?([^\",}]+)\"?").find(sObj)?.groupValues?.get(1)?.trim() ?: ""
-                    if (sName.isNotEmpty() && !satMap.containsKey(cleanIdx)) {
-                        val fullDisplayName = formatSatDisplayName(sName, sAngle, cleanIdx)
-                        satMap[cleanIdx] = fullDisplayName
-                        satMap[rawIdx] = fullDisplayName
-                        uniqueSatList.add(fullDisplayName)
+                if (uniqueSatList.isNotEmpty()) {
+                    discoveredSatellites.clear(); discoveredSatellites.addAll(uniqueSatList)
+                }
+
+                suspend fun fetchState(tvStateVal: Int): List<DvbChannel> {
+                    val list = mutableListOf<DvbChannel>()
+                    var fromIndex = 0; val step = 500; var hasMore = true
+                    while (hasMore && fromIndex < 6000) {
+                        drainSocketBuffer(inStr)
+                        out.write(wrapGmScreenPacket("{\"request\":\"0\",\"TvState\":$tvStateVal,\"FromIndex\":$fromIndex,\"ToIndex\":${fromIndex + step - 1}}"))
+                        out.flush(); delay(450)
+                        val chReply = readGmScreenResponse(inStr)
+                        if (chReply.isEmpty()) break
+                        val batch = parseGmScreenChannels(chReply, list.size, satMap)
+                        if (batch.isEmpty()) hasMore = false else {
+                            list.addAll(batch)
+                            if (batch.size < step) hasMore = false else fromIndex += step
+                        }
                     }
+                    return list
                 }
 
-                discoveredSatellites.clear()
-                discoveredSatellites.addAll(uniqueSatList)
+                val fetchedTv = fetchState(0)
+                if (fetchedTv.isNotEmpty()) { tvChannels.clear(); tvChannels.addAll(fetchedTv) }
 
-                val fetchedList = mutableListOf<DvbChannel>()
-                var fromIndex = 0; val step = 500; var hasMore = true
-                val tvStateVal = if (isRadioMode) 1 else 0
+                val fetchedRadio = fetchState(1)
+                if (fetchedRadio.isNotEmpty()) { radioChannels.clear(); radioChannels.addAll(fetchedRadio) }
 
-                while (hasMore && fromIndex < 6000) {
-                    drainSocketBuffer(inStr)
-                    val cmd = "{\"request\":\"0\",\"TvState\":$tvStateVal,\"FromIndex\":$fromIndex,\"ToIndex\":${fromIndex + step - 1}}"
-                    out.write(wrapGmScreenPacket(cmd)); out.flush(); delay(400)
-                    val chReply = readGmScreenResponse(inStr)
-                    if (chReply.isEmpty()) break
-                    val batch = parseGmScreenChannels(chReply, fetchedList.size, satMap)
-                    if (batch.isEmpty()) hasMore = false else {
-                        fetchedList.addAll(batch)
-                        withContext(Dispatchers.Main) { updateStatus("Loaded ${fetchedList.size} Channels...") }
-                        if (batch.size < step) hasMore = false else fromIndex += step
-                    }
-                }
-
-                withContext(Dispatchers.Main) {
-                    allChannels.clear(); allChannels.addAll(fetchedList)
-                    applyChannelFilters("")
-                    updateStatus("Ready: ${fetchedList.size} Channels • ${discoveredSatellites.size} Satellites")
-                                        startChannelSyncPolling()
-
-                }
-            } catch (e: Exception) { withContext(Dispatchers.Main) { updateStatus("Error: ${e.message}") } }
+                saveCachedData()
+                withContext(Dispatchers.Main) { applyChannelFilters(etSearch.text.toString()) }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) { updateCleanCounter() }
+            }
         }
     }
 
-    private fun parseGmScreenChannels(data: String, startOffset: Int, satMap: Map<String, String> = emptyMap()): List<DvbChannel> {
+        private fun parseGmScreenChannels(data: String, startOffset: Int, satMap: Map<String, String>): List<DvbChannel> {
         val list = mutableListOf<DvbChannel>()
         var idx = startOffset + 1
         try {
-            val startArr = data.indexOf('[')
-            val endArr = data.lastIndexOf(']')
+            val startArr = data.indexOf('['); val endArr = data.lastIndexOf(']')
             if (startArr != -1 && endArr > startArr) {
                 val jsonArr = org.json.JSONArray(data.substring(startArr, endArr + 1))
                 for (i in 0 until jsonArr.length()) {
                     val obj = jsonArr.getJSONObject(i)
-                    val name = obj.optString("ServiceName", "").trim()
+                    val name = obj.optString("ServiceName", obj.optString("ProgramName", "")).trim()
                     if (name.isEmpty()) continue
-
                     val progId = obj.optString("ProgramId", obj.optString("ServiceID", "$idx")).trim()
                     val isScrambled = obj.optString("Scramble", "0") == "1" || obj.optInt("Scramble", 0) == 1
-
                     var satIdxStr = obj.optString("SatIndex", "").trim()
-                    if (satIdxStr.isEmpty() && progId.length >= 4) {
-                        satIdxStr = progId.substring(0, 4)
-                    }
+                    if (satIdxStr.isEmpty() && progId.length >= 4) satIdxStr = progId.substring(0, 4)
                     val satIdxClean = (satIdxStr.toIntOrNull() ?: 0).toString()
-
-                    val satName = satMap[satIdxClean]
-                        ?: satMap[satIdxStr]
-                        ?: "Satellite $satIdxClean"
-
-                    list.add(
-                        DvbChannel(
-                            idx++,
-                            name,
-                            satName,
-                            progId,
-                            satName,
-                            "",
-                            "",
-                            "",
-                            "DVB-S2",
-                            "8PSK",
-                            "3/4",
-                            isScrambled,
-                            name.contains("HD", true),
-                            "0",
-                            "0"
-                        )
-                    )
+                    val satName = satMap[satIdxClean] ?: satMap[satIdxStr] ?: "Satellite $satIdxClean"
+                    val freq = obj.optString("Freq", obj.optString("TpFreq", "")).trim()
+                    val pol = obj.optString("Pol", obj.optString("Polar", "")).trim()
+                    val sr = obj.optString("SymRate", obj.optString("SymbolRate", "")).trim()
+                    val vPid = obj.optString("VideoPid", obj.optString("VPid", "0")).trim()
+                    val aPid = obj.optString("AudioPid", obj.optString("APid", "0")).trim()
+                    list.add(DvbChannel(idx++, name, satName, progId, satName, freq, pol, sr, "DVB-S2", "8PSK", "3/4", isScrambled, name.contains("HD", true), vPid, aPid))
                 }
             }
         } catch (_: Exception) {}
         return list
+    }
+
+    private fun saveCachedData() {
+        try {
+            val prefs = getSharedPreferences("dg_stb_cache_$currentIp", Context.MODE_PRIVATE)
+            fun toJson(list: List<DvbChannel>): String {
+                val arr = org.json.JSONArray()
+                for (ch in list) {
+                    arr.put(JSONObject().apply {
+                        put("i", ch.index); put("n", ch.rawIdent); put("id", ch.serviceId); put("s", ch.satName)
+                        put("f", ch.freq); put("p", ch.pol); put("sr", ch.symRate); put("sc", ch.isScrambled)
+                        put("vp", ch.vPid); put("ap", ch.aPid)
+                    })
+                }
+                return arr.toString()
+            }
+            prefs.edit()
+                .putString("device_name", cachedDeviceName)
+                .putString("sats", org.json.JSONArray(discoveredSatellites).toString())
+                .putString("tv", toJson(tvChannels))
+                .putString("radio", toJson(radioChannels))
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadCachedData() {
+        try {
+            val prefs = getSharedPreferences("dg_stb_cache_$currentIp", Context.MODE_PRIVATE)
+            cachedDeviceName = prefs.getString("device_name", "GN-2500HD HYBRID") ?: "GN-2500HD HYBRID"
+            val satsStr = prefs.getString("sats", "") ?: ""
+            if (satsStr.isNotEmpty()) {
+                val arr = org.json.JSONArray(satsStr)
+                discoveredSatellites.clear()
+                for (i in 0 until arr.length()) discoveredSatellites.add(arr.getString(i))
+            }
+            fun fromJson(jsonStr: String, target: MutableList<DvbChannel>) {
+                if (jsonStr.isEmpty()) return
+                val arr = org.json.JSONArray(jsonStr)
+                target.clear()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i); val name = o.optString("n")
+                    target.add(DvbChannel(o.optInt("i", i + 1), name, o.optString("s"), o.optString("id"), o.optString("s"), o.optString("f"), o.optString("p"), o.optString("sr"), "DVB-S2", "8PSK", "3/4", o.optBoolean("sc", false), name.contains("HD", true), o.optString("vp", "0"), o.optString("ap", "0")))
+                }
+            }
+            fromJson(prefs.getString("tv", "") ?: "", tvChannels)
+            fromJson(prefs.getString("radio", "") ?: "", radioChannels)
+        } catch (_: Exception) {}
     }
 
     private fun wrapGmScreenPacket(payloadStr: String): ByteArray {
@@ -473,7 +548,7 @@ class ChannelsActivity : AppCompatActivity() {
     }
 
     private fun drainSocketBuffer(inStr: InputStream) {
-        try { val dump = ByteArray(8192); while (inStr.available() > 0) { inStr.read(dump); Thread.sleep(30) } } catch (_: Exception) {}
+        try { val dump = ByteArray(8192); while (inStr.available() > 0) { inStr.read(dump); Thread.sleep(20) } } catch (_: Exception) {}
     }
 
     private fun readGmScreenResponse(inStream: InputStream): String {
@@ -493,27 +568,30 @@ class ChannelsActivity : AppCompatActivity() {
                     }
                     if (expectedPayloadSize > 0 && headerEndOffset > 0 && currentData.size >= headerEndOffset + expectedPayloadSize) break
                 } else {
-                    if (System.currentTimeMillis() - lastReadTime > 1500) break
-                    Thread.sleep(50); idleAttempts++
+                    if (System.currentTimeMillis() - lastReadTime > 1200) break
+                    Thread.sleep(40); idleAttempts++
                 }
             } catch (_: Exception) { break }
         }
         val raw = allBytes.toByteArray(); if (raw.isEmpty()) return ""
         val searchStart = if (headerEndOffset > 0) headerEndOffset else 0
         for (i in searchStart until raw.size - 1) {
-            if (raw[i] == 0x78.toByte() && (raw[i + 1] == 0x9C.toByte() || raw[i + 1] == 0xDA.toByte() || raw[i + 1] == 0x01.toByte() || raw[i + 1] == 0x5E.toByte())) {
+            if ((raw[i].toInt() and 0xFF) == 0x78 && ((raw[i + 1].toInt() and 0xFF) in listOf(0x01, 0x9C, 0xDA))) {
                 try {
-                    val inflater = java.util.zip.Inflater(); inflater.setInput(raw, i, raw.size - i)
-                    val out = java.io.ByteArrayOutputStream(); val tmp = ByteArray(8192)
-                    while (!inflater.finished()) { val count = inflater.inflate(tmp); if (count == 0) { if (inflater.needsInput()) break }; out.write(tmp, 0, count) }
-                    inflater.end(); val unzipped = out.toString("UTF-8"); if (unzipped.isNotEmpty()) return unzipped
+                    val inflater = java.util.zip.Inflater()
+                    inflater.setInput(raw, i, raw.size - i)
+                    val outBuf = ByteArray(32768); val resOut = java.io.ByteArrayOutputStream()
+                    while (!inflater.finished()) { val count = inflater.inflate(outBuf); if (count == 0) break; resOut.write(outBuf, 0, count) }
+                    inflater.end()
+                    val decoded = resOut.toString("UTF-8")
+                    if (decoded.isNotEmpty()) return decoded
                 } catch (_: Exception) {}
             }
         }
         return if (searchStart < raw.size) String(raw, searchStart, raw.size - searchStart, Charsets.UTF_8) else String(raw, Charsets.UTF_8)
     }
 
-    private fun startSatfinderPolling() {
+        private fun startSatfinderPolling() {
         monitorJob?.cancel()
         monitorJob = scope.launch {
             while (isActive) {
@@ -530,13 +608,9 @@ class ChannelsActivity : AppCompatActivity() {
                     val dbStr = String.format(Locale.US, "%.1f dB", quality * 0.175)
                     if (isBeepActive && quality > 30) { try { toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 80) } catch (_: Throwable) {} }
                     withContext(Dispatchers.Main) {
-                        pbSatSignal.progress = strength
-                        pbSatQuality.progress = quality
-                        tvSatStrengthVal.text = "$strength%"
-                        tvSatQualityVal.text = "$quality%"
-                        tvSatFinderDb.text = dbStr
-                        val dbColor = when { quality >= 65 -> 0xFF22C55E.toInt(); quality >= 40 -> 0xFFEAB308.toInt(); else -> 0xFFEF4444.toInt() }
-                        tvSatFinderDb.setTextColor(dbColor)
+                        pbSatSignal.progress = strength; pbSatQuality.progress = quality
+                        tvSatStrengthVal.text = "$strength%"; tvSatQualityVal.text = "$quality%"; tvSatFinderDb.text = dbStr
+                        tvSatFinderDb.setTextColor(when { quality >= 65 -> 0xFF22C55E.toInt(); quality >= 40 -> 0xFFEAB308.toInt(); else -> 0xFFEF4444.toInt() })
                     }
                 } catch (_: Throwable) {}
                 delay(1000)
@@ -545,19 +619,20 @@ class ChannelsActivity : AppCompatActivity() {
     }
 
     private fun sendRawXml(cmd: String) {
+        if (!ensureSocketConnected()) return
         try {
-            val out = outputStream ?: return
-            out.write(wrapGmScreenPacket(cmd)); out.flush()
-        } catch (_: Throwable) {}
+            outputStream?.write(wrapGmScreenPacket(cmd)); outputStream?.flush()
+        } catch (_: Throwable) {
+            try { tcpSocket?.close() } catch (_: Throwable) {}
+            tcpSocket = null
+            if (ensureSocketConnected()) {
+                try { outputStream?.write(wrapGmScreenPacket(cmd)); outputStream?.flush() } catch (_: Throwable) {}
+            }
+        }
     }
 
-        private fun showPlayerDialog(ch: DvbChannel) {
-        val options = arrayOf(
-            "📺 Switch Channel on TV (STB)",
-            "📱 Watch Stream on Phone",
-            "ℹ️ Channel Info"
-        )
-
+    private fun showPlayerDialog(ch: DvbChannel) {
+        val options = arrayOf("📺 Switch Channel on TV (STB)", "📱 Watch Stream on Phone", "ℹ️ Channel Info")
         AlertDialog.Builder(this)
             .setTitle("${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
             .setItems(options) { _, which ->
@@ -571,164 +646,57 @@ class ChannelsActivity : AppCompatActivity() {
             .show()
     }
 
-        private var channelSyncJob: Job? = null
-
-            private fun switchChannelOnStb(ch: DvbChannel) {
-        updateStatus("Switching STB to: ${ch.rawIdent}...")
+    private fun switchChannelOnStb(ch: DvbChannel) {
         scope.launch {
-            try {
-                val tvStateVal = if (isRadioMode) 1 else 0
-                val progIndex = ch.index - 1
-                // 1. Direct G-MScreen JSON command (ALi & GX compatible)
-                val cmd1 = "{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"
-                sendRawXml(cmd1)
-                delay(150)
-
-                // 2. Fallback: Dial channel number directly via verified ALi digit keys (0=12 .. 9=21) + OK(5)
-                val digits = ch.index.toString()
-                for (d in digits) {
-                    val keyVal = 12 + (d - '0')
-                    sendRawXml("{\"request\":\"1040\",\"array\":[{\"KeyValue\":\"$keyVal\"}]}")
-                    delay(120)
-                }
-                sendRawXml("{\"request\":\"1040\",\"array\":[{\"KeyValue\":\"5\"}]}")
-
-                withContext(Dispatchers.Main) {
-                    adapter.activeProgramId = ch.serviceId
-                    adapter.notifyDataSetChanged()
-                    updateStatus("Playing on TV: ${ch.rawIdent} (${ch.satName})")
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    updateStatus("Switch failed: ${e.message}")
-                }
+            val tvStateVal = if (isRadioMode) 1 else 0
+            val progIndex = ch.index - 1
+            sendRawXml("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}")
+            delay(150)
+            for (d in ch.index.toString()) {
+                sendRawXml("{\"request\":\"1040\",\"array\":[{\"KeyValue\":\"${12 + (d - '0')}\"}]}")
+                delay(100)
             }
+            sendRawXml("{\"request\":\"1040\",\"array\":[{\"KeyValue\":\"5\"}]}")
+            withContext(Dispatchers.Main) { adapter.activeProgramId = ch.serviceId; adapter.notifyDataSetChanged() }
         }
     }
 
-        private fun startChannelSyncPolling() {
-        channelSyncJob?.cancel()
-        channelSyncJob = scope.launch {
-            while (isActive) {
+    private fun streamChannelToPhone(ch: DvbChannel) {
+        scope.launch {
+            var directUrl = ""
+            var rawReply = ""
+            if (ensureSocketConnected()) {
                 try {
-                    if (layoutSatFinderTab.visibility != View.VISIBLE) {
-                        val inStr = inputStream
-                        val out = outputStream
-                        if (inStr != null && out != null) {
-                            // 1. Check if STB pushed an automatic channel change notification
-                            if (inStr.available() > 0) {
-                                val msg = readGmScreenResponse(inStr)
-                                parseAndSyncReply(msg)
-                            } else {
-                                // 2. Query current playing channel (Request 3 & 1 in ALi/GX G-MScreen)
-                                out.write(wrapGmScreenPacket("{\"request\":\"3\"}"))
-                                out.flush()
-                                delay(80)
-                                if (inStr.available() > 0) {
-                                    val reply = readGmScreenResponse(inStr)
-                                    parseAndSyncReply(reply)
-                                } else {
-                                    out.write(wrapGmScreenPacket("{\"request\":\"1\"}"))
-                                    out.flush()
-                                    delay(80)
-                                    if (inStr.available() > 0) {
-                                        val reply2 = readGmScreenResponse(inStr)
-                                        parseAndSyncReply(reply2)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } catch (_: Throwable) {}
-                delay(350)
-            }
-        }
-    }
-
-        private suspend fun parseAndSyncReply(reply: String) {
-        if (reply.isEmpty()) return
-
-        // Extract any possible ID, Index, or Name used by ALi / GX firmware
-        val progId = Regex("\"(?:ProgramId|ProgId|ServiceID|ProgramID|Data)\"\\s*:\\s*\"?([^\",}]+)\"?", RegexOption.IGNORE_CASE)
-            .find(reply)?.groupValues?.get(1)?.trim()
-
-        val progIdx = Regex("\"(?:ProgramIndex|ChannelIndex|Index|CurrentIndex|ServiceIndex)\"\\s*:\\s*\"?(\\d+)\"?", RegexOption.IGNORE_CASE)
-            .find(reply)?.groupValues?.get(1)?.toIntOrNull()
-
-        val srvName = Regex("\"(?:ServiceName|ChannelName|ProgramName)\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
-            .find(reply)?.groupValues?.get(1)?.trim()
-
-        val matched = when {
-            !progId.isNullOrEmpty() && progId != "0" ->
-                allChannels.find { it.serviceId == progId || it.serviceId.endsWith(progId) }
-            progIdx != null ->
-                allChannels.getOrNull(progIdx) ?: allChannels.find { it.index == progIdx + 1 || it.index == progIdx }
-            !srvName.isNullOrEmpty() ->
-                allChannels.find { it.rawIdent.equals(srvName, ignoreCase = true) }
-            else -> null
-        }
-
-        if (matched != null) {
-            if (matched.serviceId != adapter.activeProgramId) {
-                withContext(Dispatchers.Main) {
-                    adapter.activeProgramId = matched.serviceId
-                    adapter.notifyDataSetChanged()
-                    updateStatus("STB Active: ${matched.rawIdent} (${matched.satName})")
-                    val posInFiltered = filteredChannels.indexOfFirst { it.serviceId == matched.serviceId }
-                    if (posInFiltered != -1) {
-                        rvChannels.smoothScrollToPosition(posInFiltered)
-                    }
-                }
-            }
-        } else {
-            // Show raw STB notification in status bar so we can see its exact format
-            val cleanPreview = reply.replace("\n", " ").take(85)
-            withContext(Dispatchers.Main) {
-                updateStatus("STB Msg: $cleanPreview")
-            }
-        }
-    }
-        
-        private fun streamChannelToPhone(ch: DvbChannel) {
-        updateStatus("Reading channel stream info: ${ch.rawIdent}...")
-        scope.launch {
-            var decoded104 = ""
-            try {
-                val tvStateStr = if (isRadioMode) "1" else "0"
-                val out = outputStream
-                val inStr = inputStream
-
-                if (out != null && inStr != null) {
+                    val tvStateStr = if (isRadioMode) "1" else "0"
+                    val tvStateVal = if (isRadioMode) 1 else 0
+                    val progIndex = ch.index - 1
+                    val out = outputStream!!; val inStr = inputStream!!
                     drainSocketBuffer(inStr)
-                    // Send Request 104
+                    out.write(wrapGmScreenPacket("{\"request\":\"101\",\"TvState\":$tvStateVal,\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"ProgramIndex\":$progIndex}]}"))
+                    out.flush(); delay(350); drainSocketBuffer(inStr)
+
                     out.write(wrapGmScreenPacket("{\"ProgramId\":\"${ch.serviceId}\",\"request\":\"104\"}"))
-                    out.flush()
-                    delay(400)
-                    decoded104 = readGmScreenResponse(inStr)
+                    out.flush(); delay(200)
+                    val r104 = readGmScreenResponse(inStr).replace("\\/", "/")
 
-                    // Send Request 1009
                     out.write(wrapGmScreenPacket("{\"array\":[{\"ProgramId\":\"${ch.serviceId}\",\"TvState\":\"$tvStateStr\"}],\"request\":\"1009\"}"))
-                    out.flush()
-                    delay(300)
-                    val r1009 = readGmScreenResponse(inStr)
-                    if (r1009.isNotEmpty()) decoded104 += "\n1009: $r1009"
-                }
-            } catch (e: Exception) {
-                decoded104 = "Err: ${e.message}"
+                    out.flush(); delay(250)
+                    val r1009 = readGmScreenResponse(inStr).replace("\\/", "/")
+                    rawReply = "$r104 $r1009".trim()
+                    directUrl = Regex("((?:http|rtsp)://[^\"\\s,}\\]]+)", RegexOption.IGNORE_CASE).find(rawReply)?.groupValues?.get(1) ?: ""
+                } catch (_: Exception) {}
             }
-
+            val streamUrl = directUrl.ifEmpty { "rtsp://$currentIp:554/" }
             withContext(Dispatchers.Main) {
                 adapter.activeProgramId = ch.serviceId
                 adapter.notifyDataSetChanged()
-                updateStatus("Opening stream...")
-
-                val playerIntent = Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
+                startActivity(Intent(this@ChannelsActivity, PlayerActivity::class.java).apply {
                     putExtra("CHANNEL_NAME", "${String.format(Locale.US, "%04d", ch.index)} • ${ch.rawIdent}")
-                    putExtra("RAW_REPLY", decoded104)
+                    putExtra("STREAM_URL", streamUrl)
+                    putExtra("RAW_REPLY", rawReply)
                     putExtra("STB_IP", currentIp)
                     putExtra("PROGRAM_ID", ch.serviceId)
-                }
-                startActivity(playerIntent)
+                })
             }
         }
     }
@@ -742,23 +710,21 @@ class ChannelsActivity : AppCompatActivity() {
             Encryption: ${if (ch.isScrambled) "Scrambled ($)" else "Free To Air (FTA)"}
             Quality: ${if (ch.isHd) "HD" else "SD"}
         """.trimIndent()
-
-        AlertDialog.Builder(this)
-            .setTitle("Channel Details")
-            .setMessage(info)
-            .setPositiveButton("OK", null)
-            .show()
+        AlertDialog.Builder(this).setTitle("Channel Details").setMessage(info).setPositiveButton("OK", null).show()
     }
-        private fun updateStatus(msg: String) {
+
+    private fun updateStatus(msg: String) {
         runOnUiThread { tvStatus.text = msg }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        channelSyncJob?.cancel()
         monitorJob?.cancel()
         scope.cancel()
         try { tcpSocket?.close() } catch (_: Throwable) {}
         try { toneGenerator?.release() } catch (_: Throwable) {}
     }
 }
+
+
+                                
