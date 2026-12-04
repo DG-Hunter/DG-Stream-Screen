@@ -233,6 +233,13 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         val rawUrl = intent.getStringExtra("STREAM_URL") ?: ""
         val rawReply = intent.getStringExtra("RAW_REPLY") ?: ""
         val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
+        if (rawReply.isNotEmpty() && !urlsInitialized) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("STB Stream Scan")
+                .setMessage(rawReply)
+                .setPositiveButton("OK", null)
+                .show()
+        }
 
         if (!urlsInitialized) {
             urlsInitialized = true
