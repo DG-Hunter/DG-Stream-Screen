@@ -41,7 +41,6 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
     implementation 'org.json:json:20231013'
         implementation 'com.google.android.exoplayer:exoplayer:2.18.7'
-    implementation 'org.videolan.android:libvlc-all:3.5.1'
 }
 
 
