@@ -227,106 +227,24 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             private var exoPlayer: com.google.android.exoplayer2.ExoPlayer? = null
     private var urlsInitialized = false
 
-                        private fun startPlayback() {
+                            private fun startPlayback() {
         if (!isSurfaceReady || stbIp.isEmpty()) return
 
-        val streamUrl = intent.getStringExtra("STREAM_URL") ?: "rtsp://$stbIp:554/live.ts"
-        currentStreamUrl = streamUrl
-        tvStatus.text = "Connecting • $streamUrl"
-        playRtspWithExo(streamUrl)
+        val progId = intent.getStringExtra("PROGRAM_ID") ?: ""
+        val raw104 = intent.getStringExtra("RAW_REPLY") ?: ""
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Decoded STB Reply (104 & 1009)")
+            .setMessage("ProgramId: $progId\n\n$raw104")
+            .setPositiveButton("OK", null)
+            .show()
+
+        tvStatus.text = "Ready • ProgramId: $progId"
     }
 
-
-            private var libVlc: org.videolan.libvlc.LibVLC? = null
-    private var vlcPlayer: org.videolan.libvlc.MediaPlayer? = null
-
-    private fun playRtspWithExo(url: String) {
-        tvStatus.text = "Connecting ALi feng • $url"
-        Thread {
-            try {
-                // Send exact SETUP + PLAY handshake as captured from G-MScreen
-                val rtspSock = java.net.Socket()
-                rtspSock.connect(java.net.InetSocketAddress(stbIp, 554), 3000)
-                rtspSock.soTimeout = 3000
-                val out = rtspSock.getOutputStream()
-                val inStr = rtspSock.getInputStream()
-
-                val setupReq = "SETUP $url RTSP/1.0\r\nCSeq: 0\r\nTransport: RTP/AVP;unicast;client_port=10022-10023\r\nUser-Agent: RTSPClientLib/Java\r\n\r\n"
-                out.write(setupReq.toByteArray())
-                out.flush()
-
-                val buf = ByteArray(2048)
-                val len = inStr.read(buf)
-                val setupResp = if (len > 0) String(buf, 0, len) else "No response"
-                val firstLine = setupResp.lines().firstOrNull() ?: "Empty"
-
-                val sessionId = Regex("Session:\\s*([^;\\r\\n]+)").find(setupResp)?.groupValues?.get(1)?.trim() ?: ""
-                if (sessionId.isNotEmpty()) {
-                    val playReq = "PLAY $url RTSP/1.0\r\nCSeq: 1\r\nSession: $sessionId\r\nRange: npt=0.000-\r\nUser-Agent: RTSPClientLib/Java\r\n\r\n"
-                    out.write(playReq.toByteArray())
-                    out.flush()
-                    inStr.read(buf)
-
-                    runOnUiThread {
-                        tvStatus.text = "200 OK (Session: $sessionId) • Playing RTP..."
-                        startLibVlcPlayer("rtp://@0.0.0.0:10022")
-                    }
-                } else {
-                    rtspSock.close()
-                    runOnUiThread {
-                        tvStatus.text = "RTSP: $firstLine | Trying LibVLC direct..."
-                        startLibVlcPlayer(url)
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    tvStatus.text = "RTSP Error: ${e.message}"
-                }
-            }
-        }.start()
-    }
-
-    private fun startLibVlcPlayer(mediaUrl: String) {
-        try {
-            releasePlayer()
-            val options = arrayListOf(
-                "--network-caching=1000",
-                "--rtsp-tcp",
-                "--no-drop-late-frames",
-                "--no-skip-frames"
-            )
-            libVlc = org.videolan.libvlc.LibVLC(this, options)
-            vlcPlayer = org.videolan.libvlc.MediaPlayer(libVlc).apply {
-                vlcVout.setVideoSurface(surfaceView.holder.surface, surfaceView.holder)
-                vlcVout.setWindowSize(surfaceView.width, surfaceView.height)
-                vlcVout.attachViews()
-
-                val media = org.videolan.libvlc.Media(libVlc, Uri.parse(mediaUrl))
-                media.setHWDecoderEnabled(true, false)
-                setMedia(media)
-                media.release()
-
-                setEventListener { event ->
-                    when (event.type) {
-                        org.videolan.libvlc.MediaPlayer.Event.Playing -> runOnUiThread {
-                            tvStatus.text = "Live (LibVLC) • $currentStreamUrl"
-                            btnPlayPause.text = "⏸ Pause"
-                        }
-                        org.videolan.libvlc.MediaPlayer.Event.EncounteredError -> runOnUiThread {
-                            tvStatus.text = "LibVLC Error on $mediaUrl"
-                        }
-                    }
-                }
-                play()
-            }
-        } catch (e: Throwable) {
-            tvStatus.text = "LibVLC Init Error: ${e.message}"
-        }
-    }
-
-        private fun openInExternalPlayer() {
+    private fun openInExternalPlayer() {
         releasePlayer()
-        val urlToOpen = if (currentStreamUrl.isNotEmpty()) currentStreamUrl else "http://$stbIp:8000/"
+        val urlToOpen = if (currentStreamUrl.isNotEmpty()) currentStreamUrl else "rtsp://$stbIp:554/"
         try {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(Uri.parse(urlToOpen), "video/*")
@@ -338,14 +256,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-                    private fun releasePlayer() {
+        private fun releasePlayer() {
         try {
-            vlcPlayer?.stop()
-            vlcPlayer?.vlcVout?.detachViews()
-            vlcPlayer?.release()
-            vlcPlayer = null
-            libVlc?.release()
-            libVlc = null
             exoPlayer?.release()
             exoPlayer = null
         } catch (_: Throwable) {}
@@ -356,3 +268,4 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         releasePlayer()
     }
 }
+
