@@ -433,7 +433,7 @@ class ChannelsActivity : AppCompatActivity() {
                     discoveredSatellites.clear(); discoveredSatellites.addAll(uniqueSatList)
                 }
 
-                suspend fun fetchState(tvStateVal: Int): List<DvbChannel> {
+                                suspend fun fetchState(tvStateVal: Int): List<DvbChannel> {
                     val list = mutableListOf<DvbChannel>()
                     var fromIndex = 0; val step = 500; var hasMore = true
                     while (hasMore && fromIndex < 6000) {
@@ -442,7 +442,7 @@ class ChannelsActivity : AppCompatActivity() {
                         out.flush(); delay(450)
                         val chReply = readGmScreenResponse(inStr)
                         if (chReply.isEmpty()) break
-                        val batch = parseGmScreenChannels(chReply, list.size, satMap)
+                        val batch = parseGmScreenChannels(chReply, list.size, satMap, filterRadioOnly = (tvStateVal == 1))
                         if (batch.isEmpty()) hasMore = false else {
                             list.addAll(batch)
                             if (batch.size < step) hasMore = false else fromIndex += step
@@ -452,10 +452,12 @@ class ChannelsActivity : AppCompatActivity() {
                 }
 
                 val fetchedTv = fetchState(0)
-                if (fetchedTv.isNotEmpty()) { tvChannels.clear(); tvChannels.addAll(fetchedTv) }
+                tvChannels.clear()
+                tvChannels.addAll(fetchedTv)
 
                 val fetchedRadio = fetchState(1)
-                if (fetchedRadio.isNotEmpty()) { radioChannels.clear(); radioChannels.addAll(fetchedRadio) }
+                radioChannels.clear()
+                radioChannels.addAll(fetchedRadio)
 
                 saveCachedData()
                 withContext(Dispatchers.Main) { applyChannelFilters(etSearch.text.toString()) }
@@ -465,7 +467,12 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
-        private fun parseGmScreenChannels(data: String, startOffset: Int, satMap: Map<String, String>): List<DvbChannel> {
+    private fun parseGmScreenChannels(
+        data: String,
+        startOffset: Int,
+        satMap: Map<String, String>,
+        filterRadioOnly: Boolean = false
+    ): List<DvbChannel> {
         val list = mutableListOf<DvbChannel>()
         var idx = startOffset + 1
         try {
@@ -476,18 +483,60 @@ class ChannelsActivity : AppCompatActivity() {
                     val obj = jsonArr.getJSONObject(i)
                     val name = obj.optString("ServiceName", obj.optString("ProgramName", "")).trim()
                     if (name.isEmpty()) continue
+
+                    val vPid = obj.optString("VideoPid", obj.optString("VPid", "")).trim()
+                    val aPid = obj.optString("AudioPid", obj.optString("APid", "")).trim()
+                    val tvStateField = obj.optString("TvState", obj.optString("Radio", obj.optString("IsRadio", ""))).trim()
+                    val srvType = obj.optString("ServiceType", "").trim()
+
+                    val isChannelRadio = (tvStateField == "1" || srvType == "2" ||
+                        (vPid.isNotEmpty() && (vPid == "0" || vPid == "8191") && aPid.isNotEmpty() && aPid != "0"))
+
+                    if (filterRadioOnly && !isChannelRadio) continue
+                    if (!filterRadioOnly && isChannelRadio) continue
+
                     val progId = obj.optString("ProgramId", obj.optString("ServiceID", "$idx")).trim()
                     val isScrambled = obj.optString("Scramble", "0") == "1" || obj.optInt("Scramble", 0) == 1
                     var satIdxStr = obj.optString("SatIndex", "").trim()
                     if (satIdxStr.isEmpty() && progId.length >= 4) satIdxStr = progId.substring(0, 4)
                     val satIdxClean = (satIdxStr.toIntOrNull() ?: 0).toString()
                     val satName = satMap[satIdxClean] ?: satMap[satIdxStr] ?: "Satellite $satIdxClean"
+
                     val freq = obj.optString("Freq", obj.optString("TpFreq", "")).trim()
                     val pol = obj.optString("Pol", obj.optString("Polar", "")).trim()
                     val sr = obj.optString("SymRate", obj.optString("SymbolRate", "")).trim()
-                    val vPid = obj.optString("VideoPid", obj.optString("VPid", "0")).trim()
-                    val aPid = obj.optString("AudioPid", obj.optString("APid", "0")).trim()
-                    list.add(DvbChannel(idx++, name, satName, progId, satName, freq, pol, sr, "DVB-S2", "8PSK", "3/4", isScrambled, name.contains("HD", true), vPid, aPid))
+
+                    val sysRaw = obj.optString("DvbSystem", obj.optString("System", obj.optString("ModulationSystem", ""))).trim().uppercase(Locale.US)
+                    val modRaw = obj.optString("Modulation", obj.optString("ModType", "")).trim().uppercase(Locale.US)
+                    val realSystem = when {
+                        sysRaw.contains("S2X") || modRaw.contains("16APSK") || modRaw.contains("32APSK") -> "DVB-S2X"
+                        sysRaw == "1" || sysRaw.contains("S2") || modRaw.contains("8PSK") -> "DVB-S2"
+                        sysRaw == "0" || sysRaw == "DVB-S" || modRaw == "QPSK" -> "DVB-S"
+                        sysRaw.contains("T2") -> "DVB-T2"
+                        sysRaw.isNotEmpty() -> sysRaw
+                        name.contains("HD", true) || name.contains("4K", true) -> "DVB-S2"
+                        else -> "DVB-S"
+                    }
+
+                    list.add(
+                        DvbChannel(
+                            index = idx++,
+                            rawIdent = name,
+                            provider = satName,
+                            serviceId = progId,
+                            satName = satName,
+                            freq = freq,
+                            pol = pol,
+                            symRate = sr,
+                            dvbSystem = realSystem,
+                            modulation = modRaw.ifEmpty { if (realSystem == "DVB-S") "QPSK" else "8PSK" },
+                            fec = obj.optString("Fec", "3/4"),
+                            isScrambled = isScrambled,
+                            isHd = name.contains("HD", true),
+                            vPid = vPid.ifEmpty { "0" },
+                            aPid = aPid.ifEmpty { "0" }
+                        )
+                    )
                 }
             }
         } catch (_: Exception) {}
@@ -502,8 +551,8 @@ class ChannelsActivity : AppCompatActivity() {
                 for (ch in list) {
                     arr.put(JSONObject().apply {
                         put("i", ch.index); put("n", ch.rawIdent); put("id", ch.serviceId); put("s", ch.satName)
-                        put("f", ch.freq); put("p", ch.pol); put("sr", ch.symRate); put("sc", ch.isScrambled)
-                        put("vp", ch.vPid); put("ap", ch.aPid)
+                        put("f", ch.freq); put("p", ch.pol); put("sr", ch.symRate); put("sys", ch.dvbSystem)
+                        put("sc", ch.isScrambled); put("vp", ch.vPid); put("ap", ch.aPid)
                     })
                 }
                 return arr.toString()
@@ -533,7 +582,8 @@ class ChannelsActivity : AppCompatActivity() {
                 target.clear()
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i); val name = o.optString("n")
-                    target.add(DvbChannel(o.optInt("i", i + 1), name, o.optString("s"), o.optString("id"), o.optString("s"), o.optString("f"), o.optString("p"), o.optString("sr"), "DVB-S2", "8PSK", "3/4", o.optBoolean("sc", false), name.contains("HD", true), o.optString("vp", "0"), o.optString("ap", "0")))
+                    val sys = o.optString("sys", if (name.contains("HD", true)) "DVB-S2" else "DVB-S")
+                    target.add(DvbChannel(o.optInt("i", i + 1), name, o.optString("s"), o.optString("id"), o.optString("s"), o.optString("f"), o.optString("p"), o.optString("sr"), sys, if (sys == "DVB-S") "QPSK" else "8PSK", "3/4", o.optBoolean("sc", false), name.contains("HD", true), o.optString("vp", "0"), o.optString("ap", "0")))
                 }
             }
             fromJson(prefs.getString("tv", "") ?: "", tvChannels)
